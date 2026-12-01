@@ -10,6 +10,10 @@
    change. Times are in milliseconds (ms) or seconds (S) as named.
    ===================================================================== */
 const CONFIG = {
+  // Entry lock: the badge number earned at the end of Puzzle A (its BADGE_CODE).
+  // Set ENTRY_CODE: null to remove the lock.
+  ENTRY_CODE: '4719',
+
   // Flicker timing
   IMAGE_MS: 400,              // each photograph is on screen this long (Rensink et al. 1997 used 240; slowed for comfort)
   BLANK_MS: 100,              // grey blank between photographs; keep at 80 or more or the change starts to pop out
@@ -100,6 +104,10 @@ input[type=text]:focus{outline:2px solid var(--amber);outline-offset:1px}
 .hint{color:var(--amber);min-height:1.3em;font-size:.95em}
 .shake{animation:shake .35s}
 @keyframes shake{20%,60%{transform:translateX(-10px)}40%,80%{transform:translateX(10px)}}
+.keypad{display:grid;grid-template-columns:repeat(3,4.2em);gap:.5em;justify-content:center;margin:.8em 0}
+.keypad button{font-size:1.5em;min-height:2.2em;padding:0}
+#entryDisplay{font-size:2.6em;font-weight:800;letter-spacing:.35em;text-align:center;font-variant-numeric:tabular-nums;min-height:1.3em;color:var(--amber)}
+#scrEntry .feedback{text-align:center}
 .code{font-size:1.4em;margin:.8em 0}
 .code b{color:var(--amber);letter-spacing:.05em;text-transform:uppercase}
 table{border-collapse:collapse;width:100%;font-size:.85em;margin:.6em 0}
@@ -127,7 +135,17 @@ th{color:var(--dim);font-weight:600}
 </header>
 
 <main>
-  <section class="screen on" id="scrStart">
+  <section class="screen" id="scrEntry">
+    <div class="card" style="max-width:30em">
+      <h1 style="text-align:center">Evidence room — locked</h1>
+      <p class="lede" style="text-align:center">Enter the arresting officer’s badge number.</p>
+      <div id="entryDisplay">····</div>
+      <div class="keypad" id="entryPad"></div>
+      <div class="feedback" id="entryFeedback"></div>
+    </div>
+  </section>
+
+  <section class="screen" id="scrStart">
     <div class="card">
       <h1>The Crime Scene Photographs</h1>
       <p class="lede">Two sets of photographs of the scene, each pair taken eleven minutes apart.</p>
@@ -595,6 +613,45 @@ $('#answerForm').addEventListener('submit', e => {
 });
 $('#continueBtn').addEventListener('click', nextStage);
 
+// Entry lock: the badge number from Puzzle A
+let entryCode = '';
+function showEntry(){
+  if (!CONFIG.ENTRY_CODE){ show('scrStart'); return; }
+  entryCode = ''; renderEntryCode(); $('#entryFeedback').textContent = ''; $('#entryFeedback').className = 'feedback';
+  $('#stageLabel').textContent = 'Locked';
+  show('scrEntry');
+}
+function unlockEntry(){ $('#stageLabel').textContent = ''; show('scrStart'); }
+function renderEntryCode(){ $('#entryDisplay').textContent = (entryCode + '····').slice(0, String(CONFIG.ENTRY_CODE || '').length); }
+$('#entryPad').innerHTML = ['1','2','3','4','5','6','7','8','9','⌫','0','✓'].map(k => `<button data-k="${k}" ${k==='✓'?'class="primary"':''}>${k}</button>`).join('');
+function entryKey(k){
+  if (!$('#scrEntry').classList.contains('on')) return;
+  const n = String(CONFIG.ENTRY_CODE).length;
+  if (k === '⌫') entryCode = entryCode.slice(0, -1);
+  else if (k === '✓'){ checkEntryCode(); return; }
+  else if (/^\d$/.test(k) && entryCode.length < n) entryCode += k;
+  renderEntryCode();
+  if (entryCode.length === n) setTimeout(checkEntryCode, 150);
+}
+function checkEntryCode(){
+  if (entryCode.length < String(CONFIG.ENTRY_CODE).length) return;
+  const fb = $('#entryFeedback');
+  if (entryCode === String(CONFIG.ENTRY_CODE)){ fb.textContent = 'ACCESS GRANTED'; fb.className = 'feedback good'; setTimeout(unlockEntry, 700); }
+  else {
+    fb.textContent = 'ACCESS DENIED'; fb.className = 'feedback bad';
+    const d = $('#entryDisplay'); d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake');
+    entryCode = ''; setTimeout(renderEntryCode, 400);
+  }
+}
+$('#entryPad').addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (b) entryKey(b.dataset.k); });
+document.addEventListener('keydown', e => {
+  if (!$('#scrEntry').classList.contains('on') || e.ctrlKey || e.metaKey) return;
+  if (/^\d$/.test(e.key)) entryKey(e.key);
+  else if (e.key === 'Backspace') entryKey('⌫');
+  else if (e.key === 'Enter') entryKey('✓');
+});
+showEntry();
+
 $('#startBtn').addEventListener('click', () => {
   S.team = $('#team').value.trim() || 'unnamed team';
   S.runId = Date.now().toString(36);
@@ -606,7 +663,7 @@ function resetAll(){
   if (S.st && !S.st.solved) record(S.st, 'abandoned (reset)', '');
   flick = null; S.st = null; S.t0 = null; S.tEnd = null; S.found = [];
   $('#team').value = ''; $('#stageLabel').textContent = ''; $('#timer').textContent = '00:00'; $('#timer').classList.remove('low');
-  show('scrStart');
+  showEntry();
 }
 $('#resetBtn').addEventListener('click', e => confirmClick(e.currentTarget, 'Click again to reset', resetAll));
 
@@ -647,6 +704,8 @@ function renderFac(){
   const table = rows.length ? `<div class="tablewrap"><table><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>${rows.slice().reverse().map(r=>`<tr>${cols.map(c=>`<td>${esc(r[c]??'')}</td>`).join('')}</tr>`).join('')}</table></div>` : '<p>No results yet.</p>';
   $('#fac').innerHTML = `
     <h2>Facilitator panel</h2>
+    ${CONFIG.ENTRY_CODE ? `<p>Entry code (Puzzle A’s badge number) <span class="ans">${esc(CONFIG.ENTRY_CODE)}</span>
+      ${$('#scrEntry').classList.contains('on') ? '<button data-act="unlock">Open the door (skip the code)</button>' : ''}</p>` : ''}
     <h3>Current set</h3>${cur}
     <h3>Display mode per set (flip between teams to counterbalance)</h3>
     <table>${modes}</table>
@@ -676,6 +735,7 @@ $('#fac').addEventListener('click', e => {
   if (act === 'copycsv'){ copyCSV(loadRows()); return; }
   if (act === 'csv') downloadCSV(loadRows(), 'puzzleB_change_blindness_results.csv');
   if (act === 'clear'){ if (Date.now() - clearArmedAt < 4000){ lsDel(STORE); clearArmedAt = 0; toast('All results deleted'); } else clearArmedAt = Date.now(); }
+  if (act === 'unlock'){ closeFac(); unlockEntry(); return; }
   if (act === 'close'){ closeFac(); return; }
   renderFac();
 });
@@ -689,7 +749,9 @@ document.addEventListener('keydown', e => {
   if (!(e.ctrlKey && e.shiftKey)) return;
   const k = e.key.toLowerCase();
   if (k === 'f'){ e.preventDefault(); $('#facOverlay').classList.contains('on') ? closeFac() : openFac(); }
-  if (k === 'a'){ e.preventDefault(); if (S.st) toast('Answer: ' + S.st.groups.map(gr => gr.answers[0]).join(' or ')); }
+  if (k === 'a'){ e.preventDefault();
+    if ($('#scrEntry').classList.contains('on')) toast('Entry code: ' + CONFIG.ENTRY_CODE);
+    else if (S.st) toast('Answer: ' + S.st.groups.map(gr => gr.answers[0]).join(' or ')); }
   if (k === 'h'){ e.preventDefault(); showHint(); }
 });
 (() => { // long-press the title (tablets)

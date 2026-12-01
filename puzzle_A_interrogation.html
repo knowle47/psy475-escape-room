@@ -10,7 +10,17 @@
    change. Times are in seconds unless named _MS.
    ===================================================================== */
 const CONFIG = {
-  BADGE_CODE: '4719',          // the 4-digit badge number that opens the next stage
+  // Entry lock: players pick the right key from the printed key sheet before the puzzle opens.
+  // answer = the one correct key; the lists are the options in each drop-down (in this order).
+  // Set ENTRY_LOCK: null to remove the lock.
+  ENTRY_LOCK: {
+    answer:  { shape: 'Square', colour: 'Pink', number: '23' },
+    shapes:  ['Circle', 'Cloud', 'Diamond', 'Flower', 'Heart', 'Hexagon', 'Square', 'Star', 'Triangle'],
+    colours: ['Blue', 'Green', 'Light blue', 'Orange', 'Pink', 'Purple', 'Red', 'Yellow'],
+    numbers: ['22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39'],
+  },
+
+  BADGE_CODE: '4719',          // the 4-digit badge number that opens the next stage (Puzzle B's entry code must match)
 
   // Which part of the evidence earns each digit. Two digits come from the
   // statement and two from the polygraph, so neither stream can be dropped.
@@ -186,6 +196,11 @@ table{border-collapse:collapse;width:100%;font-size:.9em;margin:.6em 0}
 th,td{border-bottom:1px solid var(--line);padding:.35em .5em;text-align:left;vertical-align:top}
 th{color:var(--dim);font-weight:600}
 td.ok{color:var(--green)} td.no{color:var(--red)}
+.keysel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8em;margin:1em 0 1.2em}
+.keysel label{display:block;color:var(--dim)}
+.keysel select{display:block;width:100%;margin-top:.3em;font:inherit;font-size:1.1em;color:var(--ink);background:#0b0c0f;border:1px solid #444a56;border-radius:.4em;padding:.45em .5em;min-height:2.4em}
+.keysel select:focus{outline:2px solid var(--amber);outline-offset:1px}
+@media(max-width:560px){.keysel{grid-template-columns:1fr}}
 .keypad{display:grid;grid-template-columns:repeat(3,4.2em);gap:.5em;justify-content:center;margin:.8em 0}
 .keypad button{font-size:1.5em;min-height:2.2em;padding:0}
 #lockDisplay{font-size:2.6em;font-weight:800;letter-spacing:.35em;text-align:center;font-variant-numeric:tabular-nums;min-height:1.3em;color:var(--amber)}
@@ -214,7 +229,21 @@ td.ok{color:var(--green)} td.no{color:var(--red)}
 </header>
 
 <main>
-  <section class="screen on" id="scrStart">
+  <section class="screen" id="scrEntry">
+    <div class="card" style="max-width:40em">
+      <h1>Interrogation room — locked</h1>
+      <p class="lede">The suspect is waiting behind a locked door. Find the right key and describe it to open the room.</p>
+      <div class="keysel">
+        <label>Shape<select id="keyShape"></select></label>
+        <label>Colour<select id="keyColour"></select></label>
+        <label>Number<select id="keyNumber"></select></label>
+      </div>
+      <div class="controls"><button class="primary big" id="keyTryBtn">Try the key</button></div>
+      <div class="feedback" id="keyFeedback" style="margin-top:.6em"></div>
+    </div>
+  </section>
+
+  <section class="screen" id="scrStart">
     <div class="card">
       <h1>The Interrogation</h1>
       <p class="lede">The suspect is in the room for sixty seconds before their lawyer arrives.</p>
@@ -723,6 +752,35 @@ function checkCode(){
   }
 }
 
+/* ------------------------------------------------------- entry lock */
+function fillKeySelects(){
+  const L = CONFIG.ENTRY_LOCK; if (!L) return;
+  const opts = list => '<option value="">Choose…</option>' + list.map(v => `<option>${esc(v)}</option>`).join('');
+  $('#keyShape').innerHTML = opts(L.shapes); $('#keyColour').innerHTML = opts(L.colours); $('#keyNumber').innerHTML = opts(L.numbers);
+}
+function showEntry(){
+  if (!CONFIG.ENTRY_LOCK){ show('scrStart'); return; }
+  fillKeySelects(); S.entryWrong = 0;
+  $('#keyFeedback').textContent = ''; $('#keyFeedback').className = 'feedback';
+  $('#roundLabel').textContent = 'Locked';
+  show('scrEntry');
+}
+function unlockEntry(){ $('#roundLabel').textContent = ''; show('scrStart'); }
+$('#keyTryBtn').addEventListener('click', () => {
+  const L = CONFIG.ENTRY_LOCK, fb = $('#keyFeedback');
+  const pick = { shape: $('#keyShape').value, colour: $('#keyColour').value, number: $('#keyNumber').value };
+  if (!pick.shape || !pick.colour || !pick.number){ fb.textContent = 'Choose a shape, a colour and a number.'; fb.className = 'feedback bad'; return; }
+  const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+  if (same(pick.shape, L.answer.shape) && same(pick.colour, L.answer.colour) && same(pick.number, L.answer.number)){
+    fb.textContent = 'The lock turns.'; fb.className = 'feedback good';
+    setTimeout(unlockEntry, 700);
+  } else {
+    S.entryWrong = (S.entryWrong || 0) + 1;
+    fb.textContent = 'That key doesn’t fit.'; fb.className = 'feedback bad'; shake($('#keyTryBtn'));
+  }
+});
+showEntry();
+
 /* ------------------------------------------------------ wiring, keys */
 $('#startBtn').addEventListener('click', () => {
   audioCtx();
@@ -741,7 +799,9 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey && e.shiftKey){
     const k = e.key.toLowerCase();
     if (k === 'f'){ e.preventDefault(); $('#facOverlay').classList.contains('on') ? closeFac() : openFac(); }
-    if (k === 'a'){ e.preventDefault(); toast('Badge number: ' + CONFIG.BADGE_CODE); }
+    if (k === 'a'){ e.preventDefault();
+      if ($('#scrEntry').classList.contains('on')){ const a = CONFIG.ENTRY_LOCK.answer; toast(`Key: ${a.shape}, ${a.colour}, ${a.number}`); }
+      else toast('Badge number: ' + CONFIG.BADGE_CODE); }
     return;
   }
   if ($('#scrRound').classList.contains('on') && (e.code === 'Space' || e.key === ' ')){
@@ -763,7 +823,7 @@ function resetAll(){
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   R = null; S.t0 = null; S.tEnd = null; S.results = []; S.round = -1; S.done = false;
   $('#team').value = ''; $('#roundLabel').textContent = ''; $('#timer').textContent = '00:00'; $('#timer').classList.remove('low');
-  show('scrStart');
+  showEntry();
 }
 $('#resetBtn').addEventListener('click', e => confirmClick(e.currentTarget, 'Click again to reset', resetAll));
 
@@ -783,6 +843,8 @@ function renderFac(){
   const inRound = R && $('#scrRound').classList.contains('on') && !R.finished;
   $('#fac').innerHTML = `
     <h2>Facilitator panel</h2>
+    ${CONFIG.ENTRY_LOCK ? `<p>Entry key <span class="ans">${esc(CONFIG.ENTRY_LOCK.answer.shape)}, ${esc(CONFIG.ENTRY_LOCK.answer.colour)}, ${esc(CONFIG.ENTRY_LOCK.answer.number)}</span>
+      ${$('#scrEntry').classList.contains('on') ? '<button data-act="unlock">Open the door (skip the key)</button>' : ''}</p>` : ''}
     <p>Badge number <span class="ans">${esc(CONFIG.BADGE_CODE)}</span></p>
     <table><tr><th></th><th>Statement answers</th><th>Polygraph</th><th>Mode</th><th>Statement source</th></tr>${answers}</table>
     <h3>Polygraph order (flip between teams to counterbalance)</h3>
@@ -822,6 +884,7 @@ $('#fac').addEventListener('click', e => {
   if (act === 'copycsv'){ copyCSV(loadRows()); return; }
   if (act === 'csv') downloadCSV(loadRows(), 'puzzleA_divided_attention_results.csv');
   if (act === 'clear'){ if (Date.now() - clearArmedAt < 4000){ lsDel(STORE); clearArmedAt = 0; toast('All results deleted'); } else clearArmedAt = Date.now(); }
+  if (act === 'unlock'){ closeFac(); unlockEntry(); return; }
   if (act === 'close'){ closeFac(); return; }
   renderFac();
 });

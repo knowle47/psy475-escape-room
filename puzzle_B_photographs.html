@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Case 475 — The Crime Scene Photographs</title>
+<script>
+/* =====================================================================
+   PARAMETERS — retune these after playtesting. No other code needs to
+   change. Times are in milliseconds (ms) or seconds (S) as named.
+   ===================================================================== */
+const CONFIG = {
+  // Entry lock: players pick the right key from the printed key sheet before the puzzle opens.
+  // answer = the one correct key; the lists are the options in each drop-down (in this order).
+  // Set ENTRY_LOCK: null to remove the lock.
+  ENTRY_LOCK: {
+    answer:  { shape: 'Square', colour: 'Pink', number: '23' },
+    shapes:  ['Circle', 'Cloud', 'Diamond', 'Flower', 'Heart', 'Hexagon', 'Square', 'Star', 'Triangle'],
+    colours: ['Blue', 'Green', 'Light blue', 'Orange', 'Pink', 'Purple', 'Red', 'Yellow'],
+    numbers: ['22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39'],
+  },
+
+  // Flicker timing
+  IMAGE_MS: 400,              // each photograph is on screen this long (Rensink et al. 1997 used 240; slowed for comfort)
+  BLANK_MS: 100,              // grey blank between photographs; keep at 80 or more or the change starts to pop out
+                              // full-screen grey flashes per second = 2000 / (2*IMAGE_MS + 2*BLANK_MS); keep below 3
+  BLANK_COLOUR: '#808080',    // mid grey
+
+  // Hints
+  HINT_QUADRANT_AFTER_S: 90,  // dim everything except the quadrant holding the change (null = never automatically)
+  HINT_DIM: 0.8,              // how dark the dimmed area gets (0–1)
+  RESERVE_AFTER_S: null,      // auto-swap to the easy reserve pair after this many seconds (null = facilitator only)
+
+  // After a flicker set is solved, loop the same pair once more as a straight
+  // cut so players see the change jump out. Set false to skip.
+  REVIEW_AFTER_SOLVE: true,
+
+  TIME_LIMIT_S: null,         // e.g. 480 shows an 8-minute countdown; null counts up
+
+  // The sets players see, in order (put the medium-difficulty one first).
+  // Flicker and straight-cut sets alternate, two of each, so the comparison stays balanced.
+  // blank: true  = flicker with the grey frame (the change-blindness condition)
+  // blank: false = straight cut, no grey frame (the control)
+  // The facilitator panel can flip these per team for counterbalancing.
+  STAGES: [
+    { pair: 'set1', blank: true,  caption: 'Set 1 · the study desk · photographed 23:04 and 23:15' },
+    { pair: 'set2', blank: false, caption: 'Set 2 · the writing table · photographed 23:06 and 23:17' },
+    { pair: 'set3', blank: true,  caption: 'Set 3 · the kitchen table · photographed 23:08 and 23:19' },
+    { pair: 'set4', blank: false, caption: 'Set 4 · the bedside table · photographed 23:10 and 23:21' },
+  ],
+  RESERVE_PAIR: 'reserve',    // the easy pair kept back as a hint
+
+  // Photo pairs. Put the files in the photos/ folder beside this page.
+  // A and B must be shot from exactly the same position (tripod / propped phone).
+  // answers: every name players might reasonably type. Matching ignores case,
+  //          articles (the, a, an), punctuation and plurals, and accepts the answer
+  //          inside a longer phrase ("the red lighter" matches "lighter").
+  // quadrant: where the change is: top-left, top-right, bottom-left, bottom-right
+  // If a photo file is missing, a built-in placeholder drawing (with its own
+  // answer) is shown instead, so the app can be tested before the shoot.
+  PAIRS: {
+    set1:    { a: 'photos/set1_A.jpg',    b: 'photos/set1_B.jpg',    answers: ['CHANGE ME'], quadrant: 'bottom-right' },
+    set2:    { a: 'photos/set2_A.jpg',    b: 'photos/set2_B.jpg',    answers: ['CHANGE ME'], quadrant: 'bottom-left' },
+    set3:    { a: 'photos/set3_A.jpg',    b: 'photos/set3_B.jpg',    answers: ['CHANGE ME'], quadrant: 'top-right' },
+    set4:    { a: 'photos/set4_A.jpg',    b: 'photos/set4_B.jpg',    answers: ['CHANGE ME'], quadrant: 'top-left' },
+    reserve: { a: 'photos/reserve_A.jpg', b: 'photos/reserve_B.jpg', answers: ['CHANGE ME'], quadrant: 'top-left' },
+  },
+
+  // Shown when every set is solved. {ANSWER1}, {ANSWER2}, ... are replaced by
+  // the object found in each set. This is the handoff to the next puzzle.
+  HANDOFF_HTML:
+    '<p>Four things were moved after the scene was sealed. The officer guarding it tampered with the scene for the dirty cop.</p>' +
+    '<p class="code">Evidence: <b>{ANSWER1}</b> &nbsp;·&nbsp; <b>{ANSWER2}</b> &nbsp;·&nbsp; <b>{ANSWER3}</b> &nbsp;·&nbsp; <b>{ANSWER4}</b></p>' +
+    '<p>Take this evidence to the interrogation room and confront the accomplice with it.</p>',
+};
+</script>
+<style>
+:root{--bg:#0d0e11;--panel:#16181d;--line:#2a2d35;--ink:#ece8df;--dim:#9a968d;--amber:#e3b04b;--red:#e0574a;--green:#5cbf78}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:clamp(17px,0.9vw + 9px,26px);-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+header{display:flex;align-items:center;gap:1em;padding:.45em 1em;border-bottom:1px solid var(--line);background:#111317;position:sticky;top:0;z-index:5}
+#title{font-weight:700;letter-spacing:.04em;flex:1;line-height:1.15;touch-action:none}
+#title small{display:block;font-weight:500;color:var(--dim);font-size:.62em;letter-spacing:.14em;text-transform:uppercase}
+#stageLabel{color:var(--dim);font-size:.85em}
+#timer{font-variant-numeric:tabular-nums;font-size:1.6em;font-weight:700;color:var(--amber);min-width:3.4em;text-align:right}
+#timer.low{color:var(--red)}
+button{font:inherit;color:var(--ink);background:#262a33;border:1px solid #3a3f4a;border-radius:.4em;padding:.4em 1em;min-height:2.3em;cursor:pointer}
+button:hover{background:#30353f}
+button.primary{background:var(--amber);color:#1a1405;border-color:var(--amber);font-weight:700}
+button.primary:hover{filter:brightness(1.08)}
+button:disabled{opacity:.5;cursor:default}
+button.big{font-size:1.15em;padding:.55em 1.6em}
+main{padding:.8em 1em 1.5em;display:flex;flex-direction:column;align-items:center}
+.screen{display:none;width:100%;max-width:1500px;flex-direction:column;align-items:center;gap:.7em}
+.screen.on{display:flex}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:.6em;padding:1.4em 1.8em;max-width:46em;width:100%;margin-top:1.5em}
+h1{margin:.1em 0 .5em;font-size:1.8em;letter-spacing:.02em}
+.lede{font-size:1.1em;line-height:1.45;margin:.4em 0}
+label.field{display:block;margin:1.2em 0 .9em;color:var(--dim)}
+input[type=text]{font:inherit;font-size:1.1em;color:var(--ink);background:#0b0c0f;border:1px solid #444a56;border-radius:.4em;padding:.45em .7em;width:100%;-webkit-user-select:text;user-select:text}
+input[type=text]:focus{outline:2px solid var(--amber);outline-offset:1px}
+.caption{color:var(--dim);font-size:.95em;text-align:center}
+#scene{display:block;width:auto;height:auto;max-width:100%;max-height:calc(100vh - 13.5em);background:#000;border:1px solid var(--line);border-radius:.3em}
+.answer{display:flex;gap:.6em;width:100%;max-width:40em}
+.answer input{flex:1}
+.feedback{min-height:1.5em;font-weight:700;font-size:1.1em}
+.feedback.good{color:var(--green)}
+.feedback.bad{color:var(--red)}
+.hint{color:var(--amber);min-height:1.3em;font-size:.95em}
+.shake{animation:shake .35s}
+@keyframes shake{20%,60%{transform:translateX(-10px)}40%,80%{transform:translateX(10px)}}
+.keysel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8em;margin:1em 0 1.2em}
+.keysel label{display:block;color:var(--dim)}
+.keysel select{display:block;width:100%;margin-top:.3em;font:inherit;font-size:1.1em;color:var(--ink);background:#0b0c0f;border:1px solid #444a56;border-radius:.4em;padding:.45em .5em;min-height:2.4em}
+.keysel select:focus{outline:2px solid var(--amber);outline-offset:1px}
+@media(max-width:560px){.keysel{grid-template-columns:1fr}}
+#scrEntry .feedback{text-align:center}
+.code{font-size:1.4em;margin:.8em 0}
+.code b{color:var(--amber);letter-spacing:.05em;text-transform:uppercase}
+table{border-collapse:collapse;width:100%;font-size:.85em;margin:.6em 0}
+th,td{border-bottom:1px solid var(--line);padding:.35em .5em;text-align:left;vertical-align:top}
+th{color:var(--dim);font-weight:600}
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:20;display:none;overflow:auto;padding:2em 1em}
+.overlay.on{display:block}
+.fac{background:var(--panel);border:1px solid var(--amber);border-radius:.6em;max-width:60em;margin:0 auto;padding:1.2em 1.5em;font-size:.8em;-webkit-user-select:text;user-select:text}
+.fac h2{margin:.1em 0 .6em;color:var(--amber)}
+.fac h3{margin:1.3em 0 .4em;font-size:1em;color:var(--dim);text-transform:uppercase;letter-spacing:.08em}
+.fac .row{display:flex;flex-wrap:wrap;gap:.5em}
+.fac .ans{font-size:1.4em;color:var(--amber);font-weight:700}
+.fac .tablewrap{max-height:22em;overflow:auto;border:1px solid var(--line);border-radius:.3em}
+.fac table{font-size:.85em;white-space:nowrap}
+.mono{font-family:ui-monospace,Menlo,monospace}
+#toast{position:fixed;left:50%;bottom:1.5em;transform:translateX(-50%);background:#000;border:1px solid var(--amber);color:var(--amber);padding:.6em 1.2em;border-radius:.5em;font-weight:700;display:none;z-index:30;font-size:1.1em}
+</style>
+</head>
+<body>
+<header>
+  <div id="title">Case 475 · Exhibit 7<small>The Crime Scene Photographs</small></div>
+  <div id="stageLabel"></div>
+  <div id="timer">00:00</div>
+  <button id="resetBtn" title="Reset for the next team">Reset</button>
+</header>
+
+<main>
+  <section class="screen" id="scrEntry">
+    <div class="card" style="max-width:40em">
+      <h1>Photo development room — locked</h1>
+      <p class="lede">The crime scene photographs are developing behind a locked door. Find the right key and describe it to get in.</p>
+      <div class="keysel">
+        <label>Shape<select id="keyShape"></select></label>
+        <label>Colour<select id="keyColour"></select></label>
+        <label>Number<select id="keyNumber"></select></label>
+      </div>
+      <div style="text-align:center"><button class="primary big" id="keyTryBtn">Try the key</button></div>
+      <div class="feedback" id="keyFeedback" style="margin-top:.6em"></div>
+    </div>
+  </section>
+
+  <section class="screen" id="scrStart">
+    <div class="card">
+      <h1>The Crime Scene Photographs</h1>
+      <p class="lede">The darkroom has developed four sets of crime scene photographs. Each pair was taken eleven minutes apart.</p>
+      <p class="lede">The officer guarding the scene swears nothing was touched. But someone working for the dirty cop was alone in there.</p>
+      <p class="lede"><b>Something was touched.</b> Name what changed.</p>
+      <label class="field">Team name
+        <input type="text" id="team" autocomplete="off" spellcheck="false" placeholder="e.g. Team 3">
+      </label>
+      <button class="primary big" id="startBtn" disabled>Loading photographs…</button>
+    </div>
+  </section>
+
+  <section class="screen" id="scrStage">
+    <div id="caption" class="caption"></div>
+    <canvas id="scene" width="1200" height="800"></canvas>
+    <div id="hintMsg" class="hint"></div>
+    <form id="answerForm" class="answer" autocomplete="off">
+      <input type="text" id="answer" placeholder="What changed? Name the object" autocapitalize="off" spellcheck="false">
+      <button class="primary" type="submit">Submit</button>
+    </form>
+    <button class="primary big" id="continueBtn" hidden>Continue</button>
+    <div id="feedback" class="feedback"></div>
+  </section>
+
+  <section class="screen" id="scrDone">
+    <div class="card">
+      <h1>Evidence logged</h1>
+      <div id="handoff" class="lede"></div>
+      <table id="summary"></table>
+    </div>
+  </section>
+</main>
+
+<div class="overlay" id="facOverlay"><div class="fac" id="fac"></div></div>
+<div id="toast"></div>
+
+<script>
+'use strict';
+/* ---------------------------------------------------------------- utils */
+const $ = s => document.querySelector(s);
+const now = () => performance.now();
+const STORE = 'psy475_puzzleB_results';
+const OVERRIDES = 'psy475_puzzleB_blank_overrides';
+
+function fmt(sec){ sec = Math.max(0, Math.floor(sec)); return String(Math.floor(sec/60)).padStart(2,'0') + ':' + String(sec%60).padStart(2,'0'); }
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function toast(msg, ms=3500){ const t=$('#toast'); t.textContent=msg; t.style.display='block'; clearTimeout(toast.h); toast.h=setTimeout(()=>t.style.display='none', ms); }
+function show(id){ document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('on', s.id===id)); }
+
+// Tolerant answer matching
+const STOP = new Set(['the','a','an','some','his','her','their','its','my','that','this','of']);
+function singular(w){
+  if (w.length>3 && /(ch|sh|x|ss)es$/.test(w)) return w.slice(0,-2);
+  if (w.length>3 && /[^s]s$/.test(w)) return w.slice(0,-1);
+  return w;
+}
+function tokens(s){
+  return String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'')
+    .replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(w => w && !STOP.has(w)).map(singular);
+}
+function matchAnswer(input, answers){
+  const t = ' ' + tokens(input).join(' ') + ' ';
+  if (!t.trim()) return null;
+  for (const a of answers){ const at = tokens(a).join(' '); if (at && t.includes(' '+at+' ')) return a; }
+  return null;
+}
+
+// Storage that still works where the browser blocks localStorage (e.g. a page opened from a hosted link):
+// results then live in memory until the tab is closed, so copy the CSV before closing.
+function memStore(){ return window.__psyMem || (window.__psyMem = {}); }
+function lsGet(k){ try { const v = localStorage.getItem(k); if (v != null) return v; } catch(e){} return memStore()[k] ?? null; }
+function lsSet(k, v){ memStore()[k] = v; try { localStorage.setItem(k, v); } catch(e){} }
+function lsDel(k){ delete memStore()[k]; try { localStorage.removeItem(k); } catch(e){} }
+// Click-twice confirmation (pop-up confirmation boxes are blocked on some hosts)
+function confirmClick(btn, label, fn){
+  if (btn.dataset.armed){ clearTimeout(+btn.dataset.armed); delete btn.dataset.armed; btn.textContent = btn.dataset.orig; fn(); return; }
+  btn.dataset.orig = btn.textContent; btn.textContent = label;
+  btn.dataset.armed = setTimeout(() => { btn.textContent = btn.dataset.orig; delete btn.dataset.armed; }, 3000);
+}
+let clearArmedAt = 0;
+function loadRows(){ try { return JSON.parse(lsGet(STORE)) || []; } catch(e){ return []; } }
+function saveRow(r){ const rows = loadRows(); rows.push(r); try { lsSet(STORE, JSON.stringify(rows)); } catch(e){} }
+function loadOverrides(){ try { return JSON.parse(lsGet(OVERRIDES)) || {}; } catch(e){ return {}; } }
+function saveOverrides(o){ try { lsSet(OVERRIDES, JSON.stringify(o)); } catch(e){} }
+function blankFor(i){ const o = loadOverrides(); return (typeof o[i] === 'boolean') ? o[i] : !!CONFIG.STAGES[i].blank; }
+
+function csvText(rows){
+  const cols = [...new Set(rows.flatMap(r => Object.keys(r)))];
+  const cell = v => { v = (v==null) ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g,'""') + '"' : v; };
+  return [cols.join(',')].concat(rows.map(r => cols.map(c => cell(r[c])).join(','))).join('\n');
+}
+// When the page is opened from its claude.ai link, downloads go through the viewer's save prompt.
+let DL = null;
+try { if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { DL = d; }, () => {}); } catch(e){}
+async function downloadCSV(rows, filename){
+  if (!rows.length){ toast('No results recorded yet'); return; }
+  let dl = DL;
+  if (!dl && window.claude && window.claude.use){ try { dl = await window.claude.use('downloads'); } catch(e){} }
+  if (dl){
+    try { await dl.save({ filename, data: csvText(rows) }); toast('CSV saved'); }
+    catch(e){ if (e && e.code === 'declined') toast('Download cancelled'); else copyCSV(rows); }
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csvText(rows)], {type:'text/csv'}));
+  a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+}
+// Copy CSV: works where downloads are blocked. Paste into Excel/Sheets or a text file saved as .csv.
+async function copyCSV(rows){
+  if (!rows.length){ toast('No results recorded yet'); return; }
+  const txt = csvText(rows), box = document.getElementById('csvBox');
+  try { await navigator.clipboard.writeText(txt); toast('CSV copied: paste it into Excel or Google Sheets'); }
+  catch(e){ if (box){ box.value = txt; box.hidden = false; box.focus(); box.select(); } toast('Copy blocked: the CSV is in the box below, press Ctrl/Cmd+C'); }
+}
+
+/* ------------------------------------------------- placeholder scenes
+   Drawn in code so the app works before the group's photos exist.
+   Each object is drawn without randomness, so removing one object
+   leaves every other pixel identical between A and B.            */
+function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+function rr(g,x,y,w,h,r){ g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
+function circ(g,x,y,r){ g.beginPath(); g.arc(x,y,r,0,Math.PI*2); }
+function noSh(g){ g.shadowColor='transparent'; g.shadowBlur=0; g.shadowOffsetX=0; g.shadowOffsetY=0; }
+function fillC(g,c){ g.fillStyle=c; g.fill(); }
+
+const DRAW = {
+  paper(g,o){ const w=o.w||170, h=o.h||220; rr(g,-w/2,-h/2,w,h,2); fillC(g,o.c||'#f3efe4'); noSh(g);
+    g.fillStyle='rgba(60,60,70,.33)'; for(let i=0,y=-h/2+26; y<h/2-14; i++, y+=15){ g.fillRect(-w/2+16, y, w-34-((i*37)%45), 3); } },
+  sticky(g,o){ rr(g,-35,-35,70,70,2); fillC(g,o.c||'#f1d54a'); noSh(g); g.fillStyle='rgba(0,0,0,.18)'; g.fillRect(-24,-14,46,3); g.fillRect(-24,-2,36,3); },
+  card(g,o){ rr(g,-45,-26,90,52,3); fillC(g,'#fbfaf6'); noSh(g); g.fillStyle='#333'; g.fillRect(-35,-14,50,5); g.fillStyle='#999'; g.fillRect(-35,0,64,3); g.fillRect(-35,8,40,3); },
+  envelope(g,o){ rr(g,-100,-60,200,120,3); fillC(g,'#e7d8b8'); noSh(g); g.strokeStyle='rgba(0,0,0,.25)'; g.lineWidth=2; g.beginPath(); g.moveTo(-100,-60); g.lineTo(0,12); g.lineTo(100,-60); g.stroke(); g.fillStyle='#b03030'; circ(g,0,12,9); g.fill(); },
+  notebook(g,o){ rr(g,-80,-105,160,210,6); fillC(g,o.c||'#24405e'); noSh(g); g.strokeStyle='#cfd2d6'; g.lineWidth=2; for(let y=-92;y<=92;y+=16){ circ(g,-70,y,4); g.stroke(); } g.fillStyle='#111'; g.fillRect(52,-105,8,210); },
+  book(g,o){ rr(g,-90,-120,180,240,4); fillC(g,o.c||'#7a1f1f'); noSh(g); g.fillStyle='rgba(0,0,0,.28)'; g.fillRect(-90,-120,20,240); g.fillStyle='rgba(255,255,255,.18)'; g.fillRect(-40,-70,100,28); g.fillRect(-40,-30,70,8); },
+  lamp(g,o){ circ(g,0,0,72); fillC(g,'#232323'); noSh(g); const gr=g.createRadialGradient(0,0,4,0,0,54); gr.addColorStop(0,'#fff6d2'); gr.addColorStop(1,'#c9a95a'); circ(g,0,0,54); fillC(g,gr); },
+  mug(g,o){ rr(g,28,-12,32,24,10); fillC(g,o.c||'#2c5d8f'); circ(g,0,0,40); fillC(g,o.c||'#2c5d8f'); noSh(g); circ(g,0,0,31); fillC(g,'#3a2212'); circ(g,-9,-9,7); fillC(g,'rgba(255,255,255,.12)'); },
+  pen(g,o){ rr(g,-75,-6,150,12,6); fillC(g,o.c||'#1a1a1a'); noSh(g); g.fillStyle='#d4af37'; g.fillRect(-57,-6,6,12); g.fillStyle='#bbb'; g.fillRect(-62,-9,42,3); g.beginPath(); g.moveTo(75,-5); g.lineTo(92,0); g.lineTo(75,5); fillC(g,'#c8c8c8'); },
+  keys(g,o){ g.lineWidth=5; g.strokeStyle='#c0c4c8'; circ(g,0,0,18); g.stroke();
+    if (!o.noBrass) DRAW.brasskey(g,o);
+    g.save(); g.rotate(-1.0); rr(g,14,-5,58,10,3); fillC(g,'#aab0b6'); circ(g,16,0,13); fillC(g,'#aab0b6'); g.fillRect(54,5,6,6); g.restore(); },
+  // the brass key on its own, in the same place on the ring as in keys(); keys with noBrass:true
+  // plus a brasskey at the same x, y, r looks identical but lets the brass key change alone
+  brasskey(g,o){ g.save(); g.rotate(.4); rr(g,14,-6,66,12,3); fillC(g,'#b9a46a'); circ(g,16,0,15); fillC(g,'#b9a46a'); g.fillRect(58,6,6,6); g.fillRect(68,6,6,8); g.restore(); },
+  glasses(g,o){ g.lineWidth=6; g.strokeStyle=o.c||'#1c1c1c'; g.fillStyle='rgba(200,220,240,.16)';
+    circ(g,-34,0,26); g.fill(); g.stroke(); circ(g,34,0,26); g.fill(); g.stroke(); noSh(g);
+    g.beginPath(); g.moveTo(-9,-5); g.quadraticCurveTo(0,-15,9,-5); g.stroke();
+    g.beginPath(); g.moveTo(-60,-6); g.lineTo(-48,-62); g.moveTo(60,-6); g.lineTo(48,-62); g.stroke(); },
+  phone(g,o){ rr(g,-42,-82,84,164,12); fillC(g,'#0f0f10'); noSh(g); rr(g,-36,-70,72,140,6); fillC(g,'#1b2530'); g.fillStyle='rgba(255,255,255,.07)'; g.beginPath(); g.moveTo(-36,-70); g.lineTo(10,-70); g.lineTo(-36,10); g.fill(); },
+  lighter(g,o){ // classic flip-top lighter lying flat, lid flipped open: body, perforated chimney, flint wheel, open lid
+    const chrome = (x0, x1) => { const m = g.createLinearGradient(x0,0,x1,0);
+      m.addColorStop(0,'#868c91'); m.addColorStop(.28,'#eef0f2'); m.addColorStop(.5,'#b4b9be'); m.addColorStop(.78,'#f6f7f8'); m.addColorStop(1,'#7a8085'); return m; };
+    const brushed = (x0, y0, x1, y1) => { g.strokeStyle='rgba(255,255,255,.16)'; g.lineWidth=1;
+      for (let y = y0 + 3; y < y1 - 2; y += 3.5){ g.beginPath(); g.moveTo(x0+3,y); g.lineTo(x1-3,y); g.stroke(); } };
+    const edge = () => { g.strokeStyle='rgba(0,0,0,.4)'; g.lineWidth=1.5; g.stroke(); };
+    // open lid, swung out on the hinge to the right
+    g.save(); g.translate(22,-12); g.rotate(-0.18);
+    rr(g,0,-30,24,40,5); fillC(g,chrome(0,24)); noSh(g); brushed(0,-30,24,10); rr(g,0,-30,24,40,5); edge();
+    rr(g,3,-26,18,32,3); fillC(g,'rgba(40,44,48,.35)');                      // inside of the lid
+    g.restore();
+    // body
+    rr(g,-22,-12,44,46,6); fillC(g,chrome(-22,22)); noSh(g); brushed(-22,-12,22,34); rr(g,-22,-12,44,46,6); edge();
+    g.strokeStyle='rgba(35,38,42,.8)'; g.lineWidth=2; g.beginPath(); g.moveTo(-22,-11); g.lineTo(22,-11); g.stroke();
+    // hinge
+    rr(g,18,-18,8,14,2); fillC(g,'#8d9398'); g.strokeStyle='rgba(35,38,42,.7)'; g.lineWidth=1;
+    [-13,-9].forEach(y => { g.beginPath(); g.moveTo(18,y); g.lineTo(26,y); g.stroke(); });
+    // chimney with wind holes and wick
+    rr(g,-14,-38,28,27,2); fillC(g,chrome(-14,14)); rr(g,-14,-38,28,27,2); edge();
+    g.fillStyle='#2d3135'; [[-7,-31],[0,-31],[7,-31],[-7,-23],[0,-23],[7,-23]].forEach(([x,y]) => { circ(g,x,y,2.4); g.fill(); });
+    g.fillStyle='#3a2b1d'; g.fillRect(-2,-41,4,4);
+    // flint wheel beside the chimney
+    rr(g,-24,-42,10,14,2); fillC(g,'#9aa0a5'); g.strokeStyle='#5d6368'; g.lineWidth=1.2;
+    for (let y = -40; y <= -30; y += 2.5){ g.beginPath(); g.moveTo(-23,y); g.lineTo(-15,y); g.stroke(); }
+  },
+  ashtray(g,o){ circ(g,0,0,52); fillC(g,'#7c8a94'); noSh(g); circ(g,0,0,40); fillC(g,'#3b4248');
+    [[-12,-8,.5],[10,10,-.8],[14,-14,2.1]].forEach(([x,y,r])=>{ g.save(); g.translate(x,y); g.rotate(r); rr(g,-14,-4,28,8,3); fillC(g,'#efe6cf'); g.fillStyle='#d08a3a'; g.fillRect(-14,-4,8,8); g.restore(); }); },
+  coin(g,o){ circ(g,0,0,13); fillC(g,o.c||'#c9a227'); noSh(g); g.lineWidth=2; g.strokeStyle='rgba(0,0,0,.3)'; circ(g,0,0,9); g.stroke(); },
+  knife(g,o){ rr(g,-95,-12,75,24,8); fillC(g,'#3b2a1e'); g.beginPath(); g.moveTo(-20,-10); g.lineTo(85,-10); g.lineTo(115,6); g.lineTo(-20,10); g.closePath(); fillC(g,'#d3d8dc'); noSh(g);
+    g.strokeStyle='#8a9096'; g.lineWidth=1.5; g.stroke(); g.fillStyle='#c8b27a'; circ(g,-75,0,3.5); g.fill(); circ(g,-45,0,3.5); g.fill(); },
+  frame(g,o){ rr(g,-80,-60,160,120,4); fillC(g,o.c||'#5a3a1e'); noSh(g); g.fillStyle='#8fb0c8'; g.fillRect(-64,-44,128,88); g.fillStyle='#5f7d4c'; g.fillRect(-64,4,128,40); circ(g,30,-20,10); fillC(g,'#f3e3a0'); },
+  watch(g,o){ rr(g,-14,-80,28,160,8); fillC(g,'#3d2b1f'); circ(g,0,0,28); fillC(g,'#cfd2d6'); noSh(g); circ(g,0,0,22); fillC(g,'#f7f5ef');
+    g.strokeStyle='#222'; g.lineWidth=2.5; g.beginPath(); g.moveTo(0,0); g.lineTo(0,-15); g.moveTo(0,0); g.lineTo(11,5); g.stroke(); },
+  matchbox(g,o){ rr(g,-36,-24,72,48,3); fillC(g,o.c||'#d9b44a'); noSh(g); g.fillStyle='#5a2b17'; g.fillRect(-36,-24,72,8); g.fillStyle='rgba(255,255,255,.5)'; g.fillRect(-20,-6,40,14); },
+  wineglass(g,o){ circ(g,0,0,36); fillC(g,'rgba(230,235,240,.35)'); noSh(g); g.lineWidth=2; g.strokeStyle='rgba(255,255,255,.6)'; g.stroke(); circ(g,0,0,24); fillC(g,o.liq||'#6b0f1d'); },
+  candle(g,o){ circ(g,0,0,34); fillC(g,'#b08d57'); noSh(g); circ(g,0,0,22); fillC(g,'#f4eedf'); circ(g,0,0,3); fillC(g,'#222'); },
+  magnifier(g,o){ rr(g,40,-8,90,16,6); fillC(g,'#1f1f1f'); circ(g,0,0,44); fillC(g,'rgba(200,225,255,.22)'); g.lineWidth=9; g.strokeStyle='#2a2a2a'; g.stroke(); },
+  stapler(g,o){ rr(g,-75,-20,150,40,14); fillC(g,o.c||'#8b1e1e'); noSh(g); rr(g,-70,-12,140,24,10); fillC(g,'rgba(0,0,0,.25)'); },
+  stain(g,o){ noSh(g); g.lineWidth=4; g.strokeStyle='rgba(60,30,10,.35)'; circ(g,0,0,36); g.stroke(); },
+  clip(g,o){ g.lineWidth=3; g.strokeStyle='#c9cdd2'; rr(g,-18,-6,36,12,6); g.stroke(); rr(g,-12,-3,26,6,3); g.stroke(); },
+  newspaper(g,o){ const w=o.w||330, h=o.h||230; rr(g,-w/2,-h/2,w,h,2); fillC(g,'#e6e2d6'); noSh(g);
+    g.fillStyle='#262626'; g.fillRect(-w/2+14,-h/2+12,w-28,15); g.fillRect(-w/2+14,-h/2+36,w*.62,8);
+    const cw=(w-28-16)/3; for (let c=0;c<3;c++){ const x0=-w/2+14+c*(cw+8);
+      if (c===0){ g.fillStyle='#9a978f'; g.fillRect(x0,-h/2+54,cw,52); }
+      g.fillStyle='rgba(40,40,40,.38)'; for (let y=-h/2+(c===0?114:54); y<h/2-10; y+=8) g.fillRect(x0, y, cw-((y*7+c*13)%17), 3); }
+    g.strokeStyle='rgba(0,0,0,.14)'; g.lineWidth=2; g.beginPath(); g.moveTo(0,-h/2); g.lineTo(0,h/2); g.stroke(); },
+  plate(g,o){ circ(g,0,0,95); fillC(g,'#f4f2ec'); noSh(g); g.lineWidth=3; g.strokeStyle='rgba(0,0,0,.09)'; circ(g,0,0,68); g.stroke();
+    g.fillStyle='#c79a5b'; [[-20,10,4],[14,-22,3],[30,18,5],[-8,-30,2.5],[5,30,3],[-34,-6,2.5],[22,2,2]].forEach(([x,y,r]) => { circ(g,x,y,r); g.fill(); }); },
+  teacup(g,o){ circ(g,0,0,60); fillC(g,'#f1efe9'); noSh(g); g.lineWidth=2; g.strokeStyle='rgba(0,0,0,.1)'; circ(g,0,0,46); g.stroke();
+    rr(g,30,-8,28,16,8); fillC(g,'#f7f6f2'); circ(g,0,0,38); fillC(g,'#f7f6f2'); g.lineWidth=3; g.strokeStyle='#2f5d8a'; g.stroke();
+    circ(g,0,0,30); fillC(g,'#8a5a2b'); circ(g,-8,-8,6); fillC(g,'rgba(255,255,255,.14)'); },
+  spoon(g,o){ rr(g,-72,-4,92,8,4); fillC(g,'#c9cdd2'); noSh(g); g.beginPath(); g.ellipse(36,0,20,13,0,0,Math.PI*2); fillC(g,'#d6dadf');
+    g.beginPath(); g.ellipse(33,-3,9,5,0,0,Math.PI*2); fillC(g,'rgba(255,255,255,.45)'); },
+  pills(g,o){ // amber pill bottle lying on its side: label, child-proof cap, pills showing through
+    rr(g,-50,-22,82,44,8); fillC(g,'rgba(205,105,28,.92)'); noSh(g);
+    g.fillStyle='rgba(255,240,215,.6)'; [[20,-9],[24,6],[14,10]].forEach(([x,y]) => { g.beginPath(); g.ellipse(x,y,6,4,.5,0,Math.PI*2); g.fill(); });
+    rr(g,-40,-22,46,44,2); fillC(g,'#f6f3ea'); g.fillStyle='rgba(40,40,60,.45)'; g.fillRect(-34,-14,34,4); g.fillRect(-34,-5,26,3); g.fillRect(-34,2,30,3); g.fillRect(-34,9,20,3);
+    rr(g,30,-26,26,52,5); fillC(g,'#f7f7f5'); g.strokeStyle='rgba(0,0,0,.18)'; g.lineWidth=1.5; for (let x=34;x<54;x+=4){ g.beginPath(); g.moveTo(x,-24); g.lineTo(x,24); g.stroke(); } },
+  pill(g,o){ g.beginPath(); g.ellipse(0,0,10,5.5,0,0,Math.PI*2); fillC(g,'#f4f1e8'); noSh(g); g.strokeStyle='rgba(0,0,0,.18)'; g.lineWidth=1; g.beginPath(); g.moveTo(0,-5); g.lineTo(0,5); g.stroke(); },
+  polaroid(g,o){ rr(g,-60,-70,120,142,3); fillC(g,'#faf8f3'); noSh(g);
+    const sky=g.createLinearGradient(0,-60,0,36); sky.addColorStop(0,'#6f8fae'); sky.addColorStop(1,'#c7b48c'); g.fillStyle=sky; g.fillRect(-50,-60,100,96);
+    g.fillStyle='#3d4a3a'; g.fillRect(-50,10,100,26); g.fillStyle='#1f1c1a'; circ(g,-8,-20,9); g.fill(); rr(g,-20,-10,24,34,6); g.fill(); circ(g,20,-16,8); g.fill(); rr(g,9,-7,22,31,6); g.fill();
+    g.strokeStyle='rgba(30,40,90,.55)'; g.lineWidth=2; g.beginPath(); g.moveTo(-36,54); g.bezierCurveTo(-20,46,-8,60,6,52); g.bezierCurveTo(16,47,26,58,38,51); g.stroke(); },
+  ring(g,o){ g.lineWidth=5; g.strokeStyle='#d4af37'; circ(g,0,0,12); g.stroke(); noSh(g); circ(g,0,-12,4.5); fillC(g,'#e8f4ff'); },
+  cigarette(g,o){ rr(g,-30,-4,60,8,3); fillC(g,'#efe6cf'); noSh(g); g.fillStyle='#d08a3a'; g.fillRect(-30,-4,17,8); g.fillStyle='#7d7a75'; g.fillRect(26,-4,4,8); },
+  clock(g,o){ rr(g,-62,-40,124,80,14); fillC(g,'#1d1f22'); noSh(g); rr(g,-50,-26,100,42,4); fillC(g,'#0b0c0d');
+    g.fillStyle='#e0402f'; g.font='bold 30px Menlo, Consolas, monospace'; g.textAlign='center'; g.textBaseline='middle'; g.fillText('3:47',0,-4);
+    g.fillStyle='#3a3d42'; g.fillRect(-40,24,18,8); g.fillRect(-14,24,18,8); g.fillRect(12,24,28,8); },
+  tissues(g,o){ rr(g,-78,-50,156,100,6); fillC(g,'#9cb7c9'); noSh(g); g.fillStyle='rgba(255,255,255,.22)'; for (let x=-70;x<78;x+=22) g.fillRect(x,-50,9,100);
+    rr(g,-44,-14,88,28,14); fillC(g,'#e9eef2'); g.beginPath(); g.moveTo(-26,0); g.quadraticCurveTo(-10,-30,4,-6); g.quadraticCurveTo(16,-28,28,2); g.quadraticCurveTo(0,12,-26,0); fillC(g,'#ffffff'); },
+  lipstick(g,o){ rr(g,-32,-8,46,16,4); fillC(g,'#1b1b1b'); noSh(g); g.fillStyle='#c9a227'; g.fillRect(10,-8,7,16); rr(g,16,-6,22,12,5); fillC(g,'#a3122a'); },
+};
+
+const SCENES = {
+  desk: { bg:'#6a4426', seed:7, objs:[
+    {t:'paper',x:300,y:250,r:-8,id:'p1'}, {t:'paper',x:370,y:300,r:7,id:'p2'}, {t:'paper',x:760,y:690,r:-3,w:200,h:150,id:'p3'},
+    {t:'envelope',x:640,y:130,r:4,id:'env'}, {t:'notebook',x:900,y:240,r:-6,c:'#24405e',id:'nb'}, {t:'frame',x:130,y:150,r:-6,id:'frame'},
+    {t:'book',x:150,y:610,r:10,c:'#7a1f1f',id:'b1'}, {t:'book',x:175,y:575,r:-5,c:'#2e4a2e',s:.9,id:'b2'}, {t:'lamp',x:1110,y:110,id:'lamp'},
+    {t:'stain',x:500,y:470,id:'stain'}, {t:'mug',x:560,y:540,c:'#2c5d8f',id:'mug'}, {t:'knife',x:540,y:330,r:-15,id:'knife'},
+    {t:'pen',x:720,y:430,r:32,c:'#1a1a1a',id:'pen1'}, {t:'pen',x:430,y:660,r:-58,c:'#a01616',id:'pen2'}, {t:'keys',x:830,y:530,r:20,id:'keys'},
+    {t:'glasses',x:330,y:430,r:-12,id:'glasses'}, {t:'phone',x:690,y:640,r:14,id:'phone'}, {t:'ashtray',x:1060,y:520,id:'ash'},
+    {t:'lighter',x:975,y:625,r:22,id:'lighter'}, {t:'matchbox',x:990,y:420,r:-10,c:'#d9b44a',id:'match'}, {t:'watch',x:860,y:390,r:70,id:'watch'},
+    {t:'coin',x:620,y:745,id:'c1'}, {t:'coin',x:648,y:756,c:'#b8bcc0',id:'c2'}, {t:'coin',x:1010,y:735,id:'c3'},
+    {t:'sticky',x:470,y:170,r:10,id:'st1'}, {t:'sticky',x:870,y:720,r:-6,c:'#f29bb0',id:'st2'}, {t:'card',x:260,y:720,r:20,id:'card'},
+    {t:'wineglass',x:420,y:550,id:'wine'}, {t:'magnifier',x:1120,y:690,r:-60,id:'mag'}, {t:'clip',x:240,y:330,r:30,id:'clip'},
+  ]},
+  study: { bg:'#3f2e22', seed:21, blotter:true, objs:[
+    {t:'book',x:1050,y:200,r:-4,c:'#3b2f5e',id:'b1'}, {t:'book',x:1060,y:180,r:6,c:'#8a6d1f',s:.85,id:'b2'}, {t:'lamp',x:120,y:110,id:'lamp'},
+    {t:'paper',x:520,y:330,r:4,w:220,h:280,id:'p1'}, {t:'paper',x:640,y:380,r:-9,id:'p2'}, {t:'paper',x:400,y:595,r:-8,w:190,h:150,id:'p3'}, {t:'paper',x:840,y:450,r:12,w:150,h:190,id:'p4'}, {t:'notebook',x:300,y:360,r:8,c:'#5e2424',id:'nb'},
+    {t:'keys',x:230,y:215,r:-30,noBrass:true,id:'keys'}, {t:'brasskey',x:230,y:215,r:-30,id:'brasskey'}, {t:'phone',x:900,y:210,r:-12,id:'phone'}, {t:'stain',x:960,y:500,id:'stain'},
+    {t:'mug',x:1010,y:610,c:'#e3e1dc',id:'mug'}, {t:'envelope',x:620,y:640,r:-6,id:'env'}, {t:'ashtray',x:190,y:650,id:'ash'},
+    {t:'candle',x:720,y:140,id:'candle'}, {t:'wineglass',x:820,y:560,id:'wine'}, {t:'watch',x:390,y:575,r:-25,id:'watch'},
+    {t:'magnifier',x:560,y:470,r:20,id:'mag'}, {t:'pen',x:760,y:300,r:-40,c:'#204a8a',id:'pen'}, {t:'coin',x:470,y:700,id:'c1'},
+    {t:'coin',x:300,y:740,c:'#b8bcc0',id:'c2'}, {t:'matchbox',x:260,y:520,r:15,c:'#3b6ea5',id:'match'}, {t:'card',x:860,y:700,r:-12,id:'card'},
+    {t:'sticky',x:950,y:380,r:-8,id:'st'}, {t:'stapler',x:1100,y:420,r:80,id:'stapler'}, {t:'glasses',x:700,y:520,r:15,id:'glasses'},
+    {t:'clip',x:430,y:200,r:-20,id:'clip'},
+    {t:'sticky',x:505,y:560,r:-10,c:'#9fd3f0',id:'st2'}, {t:'card',x:330,y:450,r:8,id:'card2'}, {t:'coin',x:565,y:610,id:'c3'},
+    {t:'pen',x:505,y:690,r:-10,c:'#1a1a1a',id:'pen2'}, {t:'clip',x:1000,y:300,r:40,id:'clip2'}, {t:'sticky',x:640,y:240,r:6,c:'#f29bb0',id:'st3'},
+  ]},
+  kitchen: { bg:'#e4dfd2', cloth:'rgba(70,100,150,.22)', seed:33, objs:[
+    {t:'newspaper',x:330,y:250,r:-6,id:'news'}, {t:'paper',x:1125,y:430,r:4,w:90,h:210,id:'receipt'}, {t:'envelope',x:170,y:430,r:12,id:'env'},
+    {t:'plate',x:650,y:430,id:'plate'}, {t:'knife',x:655,y:445,r:-25,s:.7,id:'bknife'}, {t:'plate',x:900,y:620,s:.75,id:'plate2'},
+    {t:'teacup',x:840,y:330,id:'cup'}, {t:'spoon',x:770,y:450,r:35,id:'spoon'}, {t:'spoon',x:520,y:660,r:-70,id:'spoon2'},
+    {t:'mug',x:560,y:170,c:'#b0392b',id:'mug'}, {t:'matchbox',x:900,y:150,r:12,c:'#3b6ea5',id:'match'}, {t:'sticky',x:440,y:110,r:-8,c:'#f29bb0',id:'st1'},
+    {t:'pills',x:1040,y:200,r:-20,id:'pills'}, {t:'pill',x:1105,y:290,r:30,id:'pl1'}, {t:'pill',x:965,y:270,r:-40,id:'pl2'},
+    {t:'glasses',x:420,y:520,r:10,id:'glasses'}, {t:'phone',x:160,y:640,r:8,id:'phone'}, {t:'keys',x:1070,y:560,r:60,id:'keys'},
+    {t:'wineglass',x:260,y:480,liq:'rgba(200,220,235,.55)',id:'water'}, {t:'coin',x:610,y:560,id:'c1'}, {t:'coin',x:636,y:574,c:'#b8bcc0',id:'c2'},
+    {t:'coin',x:340,y:700,id:'c3'}, {t:'pen',x:560,y:300,r:70,c:'#204a8a',id:'pen'}, {t:'card',x:260,y:735,r:-15,id:'card'},
+    {t:'ring',x:975,y:440,id:'ring'}, {t:'ashtray',x:1110,y:710,id:'ash'}, {t:'cigarette',x:990,y:745,r:-15,id:'cig'},
+    {t:'clip',x:760,y:760,r:20,id:'clip'}, {t:'paper',x:700,y:690,r:8,w:150,h:120,id:'p1'}, {t:'stain',x:470,y:420,id:'stain'},
+    {t:'candle',x:110,y:110,id:'candle'},
+  ]},
+  bedside: { bg:'#4b3527', seed:44, doily:{x:620,y:420,r:250}, objs:[
+    {t:'lamp',x:1090,y:130,id:'lamp'}, {t:'clock',x:870,y:150,r:-8,id:'clock'}, {t:'book',x:260,y:230,r:6,c:'#2e4a2e',id:'b1'},
+    {t:'book',x:290,y:205,r:-8,c:'#7a5a1f',s:.85,id:'b2'}, {t:'glasses',x:575,y:205,r:-15,id:'glasses'}, {t:'envelope',x:590,y:345,r:-4,id:'env'},
+    {t:'wineglass',x:705,y:300,liq:'rgba(200,220,235,.55)',id:'water'}, {t:'tissues',x:1010,y:370,r:6,id:'tissues'}, {t:'lipstick',x:655,y:470,r:-30,id:'lip'},
+    {t:'ring',x:715,y:560,id:'ring1'}, {t:'ring',x:748,y:548,id:'ring2'}, {t:'phone',x:470,y:440,r:-20,id:'phone'},
+    {t:'polaroid',x:230,y:600,r:12,id:'photo'}, {t:'watch',x:540,y:640,r:30,id:'watch'}, {t:'coin',x:890,y:600,id:'c1'},
+    {t:'coin',x:916,y:612,c:'#b8bcc0',id:'c2'}, {t:'coin',x:620,y:745,id:'c3'}, {t:'candle',x:1110,y:630,id:'candle'},
+    {t:'keys',x:990,y:705,r:-30,id:'keys'}, {t:'matchbox',x:1100,y:500,r:80,c:'#8b1e1e',id:'match'}, {t:'paper',x:130,y:420,r:-5,w:160,h:210,id:'p1'},
+    {t:'pen',x:345,y:465,r:60,c:'#1a1a1a',id:'pen'}, {t:'sticky',x:830,y:450,r:-6,c:'#9fd3f0',id:'st'}, {t:'card',x:770,y:720,r:10,id:'card'},
+    {t:'clip',x:450,y:760,r:-25,id:'clip'}, {t:'stain',x:820,y:630,id:'stain'}, {t:'cigarette',x:370,y:720,r:25,id:'cig'},
+    {t:'ashtray',x:930,y:510,id:'ash'}, {t:'notebook',x:410,y:150,r:84,s:.7,c:'#4a2f5e',id:'nb'}, {t:'pill',x:800,y:390,r:20,id:'pl1'},
+  ]},
+};
+// Placeholder pairs: which object changes, and the answers that apply to the drawing.
+// Each change nudges the object as if someone handled it and put it back:
+// dx/dy = pixels moved (on a 1200x800 scene), dr = degrees turned.
+// type can also be 'remove', or 'colour' with c:'#hex'.
+const PLACEHOLDER_PAIRS = {
+  set1:    { scene:'desk',  change:{id:'lighter', type:'remove'}, answers:['lighter','cigarette lighter','zippo','bic'] },
+  set2:    { scene:'study', change:{id:'brasskey', type:'remove'}, answers:['key','brass key','gold key','door key','keyring','key ring'] },
+  set3:    { scene:'kitchen', change:{id:'pills', type:'remove'}, answers:['pills','pill bottle','pill jar','pill pot','pill container','medicine','medication','tablets','prescription','bottle'] },
+  set4:    { scene:'bedside', change:{id:'photo', type:'remove'}, answers:['photo','photograph','polaroid','picture','snapshot','print'] },
+  reserve: { scene:'desk',  change:{id:'knife',   type:'move', dx:40,  dy:28,  dr:18}, answers:['knife','letter opener','blade','dagger'] },
+};
+
+function drawScene(g, sc, change){
+  const W=1200, H=800, rnd=mulberry32(sc.seed);
+  g.fillStyle=sc.bg; g.fillRect(0,0,W,H);
+  if (sc.cloth){ g.fillStyle=sc.cloth; for (let x=0;x<W;x+=56) g.fillRect(x,0,28,H); for (let y=0;y<H;y+=56) g.fillRect(0,y,W,28); }
+  else for (let i=0;i<90;i++){
+    const y=rnd()*H, amp=rnd()*6, light=rnd()<.5;
+    g.strokeStyle = light ? `rgba(140,95,55,${.08+rnd()*.14})` : `rgba(25,12,4,${.12+rnd()*.18})`;
+    g.lineWidth = 1 + rnd()*3; g.beginPath(); g.moveTo(0,y);
+    for (let x=0;x<=W;x+=40) g.lineTo(x, y + Math.sin(x/170 + i)*amp);
+    g.stroke();
+  }
+  if (sc.doily){ const d=sc.doily; g.save(); g.translate(d.x,d.y); g.fillStyle='#ece5d6';
+    for (let k=0;k<28;k++){ const a=k/28*Math.PI*2; circ(g,Math.cos(a)*d.r,Math.sin(a)*d.r,d.r*.12); g.fill(); }
+    circ(g,0,0,d.r); g.fill(); g.fillStyle='rgba(70,50,35,.28)';
+    for (const [rad,n] of [[d.r*.86,28],[d.r*.62,20],[d.r*.38,12]]) for (let k=0;k<n;k++){ const a=(k+.5)/n*Math.PI*2; circ(g,Math.cos(a)*rad,Math.sin(a)*rad,d.r*.035); g.fill(); }
+    g.restore(); }
+  if (sc.blotter){ rr(g,150,110,900,580,10); fillC(g,'#22402e'); g.lineWidth=6; g.strokeStyle='#162a1e'; g.stroke(); }
+  for (const o of sc.objs){
+    let d = o;
+    if (change && change.id === o.id){
+      if (change.type === 'remove') continue;
+      if (change.type === 'colour') d = {...o, c: change.c};
+      if (change.type === 'move')   d = {...o, x: o.x + (change.dx||0), y: o.y + (change.dy||0), r: (o.r||0) + (change.dr||0)};
+      if (change.type === 'rotate') d = {...o, r: (o.r||0) + (change.dr||0)};
+    }
+    g.save(); g.translate(d.x, d.y); g.rotate((d.r||0)*Math.PI/180); g.scale(d.s||1, d.s||1);
+    g.shadowColor='rgba(0,0,0,.45)'; g.shadowBlur=14; g.shadowOffsetX=5; g.shadowOffsetY=7;
+    DRAW[d.t](g, d); g.restore();
+  }
+  const vg = g.createRadialGradient(W*.55,H*.4,200,W/2,H/2,780);
+  vg.addColorStop(0,'rgba(0,0,0,0)'); vg.addColorStop(1,'rgba(0,0,0,.5)');
+  g.fillStyle=vg; g.fillRect(0,0,W,H);
+}
+function buildPlaceholder(ph){
+  const sc = SCENES[ph.scene], mk = () => { const c=document.createElement('canvas'); c.width=1200; c.height=800; return c; };
+  const A = mk(), B = mk();
+  drawScene(A.getContext('2d'), sc, null);
+  drawScene(B.getContext('2d'), sc, ph.change);
+  const o = sc.objs.find(x => x.id === ph.change.id);
+  return { A, B, w:1200, h:800, quadrant:(o.y<400?'top':'bottom') + '-' + (o.x<600?'left':'right'), answers:ph.answers.slice(), source:'placeholder' };
+}
+
+function loadImage(src){
+  return new Promise(res => { if (!src) return res(null); const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
+}
+async function preparePair(key){
+  const p = CONFIG.PAIRS[key] || {};
+  const [a, b] = await Promise.all([loadImage(p.a), loadImage(p.b)]);
+  if (a && b) return { A:a, B:b, w:a.naturalWidth, h:a.naturalHeight, quadrant:p.quadrant, answers:(p.answers||[]).slice(), source:'photo' };
+  if (PLACEHOLDER_PAIRS[key]) return buildPlaceholder(PLACEHOLDER_PAIRS[key]);
+  return null;
+}
+
+/* --------------------------------------------------------- flicker */
+const cv = $('#scene'), g = cv.getContext('2d');
+let flick = null;
+
+function startFlicker(pair, blank, dim){
+  if (cv.width !== pair.w) cv.width = pair.w;
+  if (cv.height !== pair.h) cv.height = pair.h;
+  flick = { pair, blank, dim:!!dim, t0:now(), last:null };
+}
+function quadRect(q, W, H){
+  if (q && typeof q === 'object') return [q.x*W, q.y*H, q.w*W, q.h*H];
+  const s = String(q||'top-left');
+  return [s.includes('right') ? W/2 : 0, s.includes('bottom') ? H/2 : 0, W/2, H/2];
+}
+function drawFrame(which){
+  const p = flick.pair, W = cv.width, H = cv.height;
+  if (which === 'X'){ g.fillStyle = CONFIG.BLANK_COLOUR; g.fillRect(0,0,W,H); }
+  else g.drawImage(which === 'A' ? p.A : p.B, 0, 0, W, H);
+  if (flick.dim){
+    const [x,y,w,h] = quadRect(p.quadrant, W, H);
+    g.fillStyle = `rgba(0,0,0,${CONFIG.HINT_DIM})`;
+    g.beginPath(); g.rect(0,0,W,H); g.rect(x,y,w,h); g.fill('evenodd');
+    g.strokeStyle = 'rgba(227,176,75,.9)'; g.lineWidth = Math.max(3, W/300); g.strokeRect(x+2,y+2,w-4,h-4);
+  }
+}
+function tick(){
+  requestAnimationFrame(tick);
+  if (!flick) return;
+  const I = CONFIG.IMAGE_MS, B = CONFIG.BLANK_MS;
+  const seq = flick.blank ? [['A',I],['X',B],['B',I],['X',B]] : [['A',I],['B',I]];
+  const cyc = seq.reduce((s,x) => s + x[1], 0);
+  let t = (now() - flick.t0) % cyc, i = 0;
+  while (i < seq.length-1 && t >= seq[i][1]){ t -= seq[i][1]; i++; }
+  const key = i + '|' + flick.dim;
+  if (key === flick.last) return;
+  flick.last = key; drawFrame(seq[i][0]);
+}
+requestAnimationFrame(tick);
+
+/* ------------------------------------------------------------ game */
+const S = { team:'', runId:'', t0:null, tEnd:null, st:null, pairs:{}, found:[], rows:[] };
+
+function runStage(i){
+  const cfg = CONFIG.STAGES[i], pair = S.pairs[cfg.pair];
+  S.st = { i, key:cfg.pair, pair, blank:blankFor(i), t0:now(), wrong:0, firstInput:null,
+           hint:false, hintAt:null, reserve:false, reserveAt:null, solved:false, review:false,
+           groups:[{ key:cfg.pair, answers:pair.answers }] };
+  $('#stageLabel').textContent = `Set ${i+1} of ${CONFIG.STAGES.length}`;
+  $('#caption').textContent = cfg.caption || '';
+  $('#hintMsg').textContent = ''; setFeedback('', '');
+  $('#answerForm').hidden = false; $('#continueBtn').hidden = true; $('#answer').value = '';
+  show('scrStage');
+  startFlicker(pair, S.st.blank, false);
+  if (matchMedia('(pointer:fine)').matches) setTimeout(() => $('#answer').focus(), 60);
+}
+function setFeedback(msg, cls){ const f = $('#feedback'); f.textContent = msg; f.className = 'feedback ' + cls; }
+
+function record(st, outcome, matchedKey){
+  const tNow = now();
+  const row = {
+    team: S.team, run_id: S.runId, set: st.i + 1, pair_shown: st.reserve ? CONFIG.RESERVE_PAIR : st.key,
+    solved_on: matchedKey || '', images: st.pair.source, grey_blank: st.blank ? 'yes' : 'no',
+    image_ms: CONFIG.IMAGE_MS, blank_ms: st.blank ? CONFIG.BLANK_MS : 0, outcome,
+    detect_s: st.firstInput ? ((st.firstInput - st.t0)/1000).toFixed(1) : '',
+    solve_s: ((tNow - st.t0)/1000).toFixed(1), wrong_guesses: st.wrong,
+    hint_shown: st.hint ? 'yes' : 'no', hint_at_s: st.hintAt == null ? '' : st.hintAt.toFixed(0),
+    used_reserve: st.reserve ? 'yes' : 'no', reserve_at_s: st.reserveAt == null ? '' : st.reserveAt.toFixed(0),
+    timestamp: new Date().toISOString(),
+  };
+  saveRow(row); S.rows.push(row);
+}
+
+function solve(group, skipped){
+  const st = S.st; st.solved = true;
+  record(st, skipped ? 'skipped by facilitator' : 'solved', group ? group.key : '');
+  const label = skipped ? (st.groups[0].answers[0] || '?') : group.answers[0];
+  S.found[st.i] = label;
+  $('#answerForm').hidden = true; $('#hintMsg').textContent = '';
+  setFeedback(skipped ? `Skipped — it was the ${label}.` : `Confirmed — the ${label}.`, 'good');
+  if (CONFIG.REVIEW_AFTER_SOLVE && st.blank){
+    st.review = true;
+    $('#caption').textContent = 'Look again.';
+    startFlicker(st.pair, false, false);
+  }
+  $('#continueBtn').hidden = false;
+  $('#continueBtn').focus();
+}
+function nextStage(){
+  const i = S.st.i + 1;
+  if (i < CONFIG.STAGES.length) runStage(i); else finish();
+}
+function finish(){
+  S.tEnd = now(); flick = null; S.st = null;
+  $('#stageLabel').textContent = 'Complete';
+  let html = CONFIG.HANDOFF_HTML;
+  S.found.forEach((a, i) => { html = html.split('{ANSWER' + (i+1) + '}').join(esc(a)); });
+  $('#handoff').innerHTML = html;
+  $('#summary').innerHTML = '<tr><th>Set</th><th>Found</th><th>Time</th></tr>' +
+    S.rows.filter(r => r.run_id === S.runId).map(r => `<tr><td>${r.set}</td><td>${esc(S.found[r.set-1]||'')}</td><td>${fmt(+r.solve_s)}</td></tr>`).join('') +
+    `<tr><th>Total</th><th></th><th>${fmt((S.tEnd - S.t0)/1000)}</th></tr>`;
+  show('scrDone');
+}
+function showHint(){
+  const st = S.st; if (!st || st.solved || st.hint) return;
+  st.hint = true; st.hintAt = (now() - st.t0)/1000;
+  if (flick){ flick.dim = true; }
+  $('#hintMsg').textContent = 'Forensics has flagged one section of the photographs.';
+}
+function swapReserve(){
+  const st = S.st, rp = S.pairs[CONFIG.RESERVE_PAIR];
+  if (!st || st.solved || st.reserve || !rp) return;
+  st.reserve = true; st.reserveAt = (now() - st.t0)/1000; st.pair = rp;
+  st.groups.push({ key:CONFIG.RESERVE_PAIR, answers:rp.answers });
+  startFlicker(rp, st.blank, st.hint);
+  $('#hintMsg').textContent = 'A second camera’s photographs have come in.';
+}
+
+$('#answer').addEventListener('input', () => { if (S.st && !S.st.firstInput) S.st.firstInput = now(); });
+$('#answerForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const st = S.st; if (!st || st.solved) return;
+  const v = $('#answer').value; if (!v.trim()) return;
+  const group = st.groups.find(gr => matchAnswer(v, gr.answers));
+  if (group){ solve(group, false); return; }
+  st.wrong++; st.firstInput = null; $('#answer').value = '';
+  setFeedback('No — that wasn’t touched. Keep looking.', 'bad');
+  const f = $('#answerForm'); f.classList.remove('shake'); void f.offsetWidth; f.classList.add('shake');
+});
+$('#continueBtn').addEventListener('click', nextStage);
+
+// Entry lock: the key from the printed key sheet opens the photo development room
+function fillKeySelects(){
+  const L = CONFIG.ENTRY_LOCK; if (!L) return;
+  const opts = list => '<option value="">Choose…</option>' + list.map(v => `<option>${esc(v)}</option>`).join('');
+  $('#keyShape').innerHTML = opts(L.shapes); $('#keyColour').innerHTML = opts(L.colours); $('#keyNumber').innerHTML = opts(L.numbers);
+}
+function showEntry(){
+  if (!CONFIG.ENTRY_LOCK){ show('scrStart'); return; }
+  fillKeySelects();
+  $('#keyFeedback').textContent = ''; $('#keyFeedback').className = 'feedback';
+  $('#stageLabel').textContent = 'Locked';
+  show('scrEntry');
+}
+function unlockEntry(){ $('#stageLabel').textContent = ''; show('scrStart'); }
+$('#keyTryBtn').addEventListener('click', () => {
+  const L = CONFIG.ENTRY_LOCK, fb = $('#keyFeedback');
+  const pick = { shape: $('#keyShape').value, colour: $('#keyColour').value, number: $('#keyNumber').value };
+  if (!pick.shape || !pick.colour || !pick.number){ fb.textContent = 'Choose a shape, a colour and a number.'; fb.className = 'feedback bad'; return; }
+  const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+  if (same(pick.shape, L.answer.shape) && same(pick.colour, L.answer.colour) && same(pick.number, L.answer.number)){
+    fb.textContent = 'The lock turns.'; fb.className = 'feedback good';
+    setTimeout(unlockEntry, 700);
+  } else {
+    fb.textContent = 'That key doesn’t fit.'; fb.className = 'feedback bad'; const kb = $('#keyTryBtn'); kb.classList.remove('shake'); void kb.offsetWidth; kb.classList.add('shake');
+  }
+});
+showEntry();
+
+$('#startBtn').addEventListener('click', () => {
+  S.team = $('#team').value.trim() || 'unnamed team';
+  S.runId = Date.now().toString(36);
+  S.t0 = now(); S.tEnd = null; S.found = []; S.rows = [];
+  runStage(0);
+});
+
+function resetAll(){
+  if (S.st && !S.st.solved) record(S.st, 'abandoned (reset)', '');
+  flick = null; S.st = null; S.t0 = null; S.tEnd = null; S.found = [];
+  $('#team').value = ''; $('#stageLabel').textContent = ''; $('#timer').textContent = '00:00'; $('#timer').classList.remove('low');
+  showEntry();
+}
+$('#resetBtn').addEventListener('click', e => confirmClick(e.currentTarget, 'Click again to reset', resetAll));
+
+// Clock + timed hints
+setInterval(() => {
+  if (S.t0 == null) return;
+  const el = ((S.tEnd ?? now()) - S.t0)/1000, tm = $('#timer');
+  if (CONFIG.TIME_LIMIT_S){ const left = CONFIG.TIME_LIMIT_S - el; tm.textContent = (left < 0 ? '-' : '') + fmt(Math.abs(left)); tm.classList.toggle('low', left < 60); }
+  else tm.textContent = fmt(el);
+  const st = S.st;
+  if (st && !st.solved){
+    const es = (now() - st.t0)/1000;
+    if (CONFIG.HINT_QUADRANT_AFTER_S != null && !st.hint && es >= CONFIG.HINT_QUADRANT_AFTER_S) showHint();
+    if (CONFIG.RESERVE_AFTER_S != null && !st.reserve && es >= CONFIG.RESERVE_AFTER_S) swapReserve();
+  }
+}, 200);
+
+/* ------------------------------------------------------ facilitator */
+function renderFac(){
+  const st = S.st, rows = loadRows(), ov = loadOverrides();
+  const cur = st ? `
+    <p>Set ${st.i+1} · showing <b>${esc(st.reserve ? CONFIG.RESERVE_PAIR : st.key)}</b> (${esc(st.pair.source)}) ·
+      ${st.blank ? 'grey blank (flicker)' : 'straight cut (control)'} · change in <b>${esc(JSON.stringify(st.pair.quadrant))}</b></p>
+    <p class="ans">${st.groups.map(gr => esc(gr.answers.join(' / '))).join(' &nbsp;or&nbsp; ')}</p>
+    <div class="row">
+      <button data-act="hint">Show quadrant hint now</button>
+      <button data-act="reserve" ${st.reserve ? 'disabled' : ''}>Swap to easy reserve pair</button>
+      <button data-act="skip">Skip this set</button>
+    </div>` : '<p>No set in progress.</p>';
+  const modes = CONFIG.STAGES.map((s, i) => {
+    const b = blankFor(i), custom = typeof ov[i] === 'boolean';
+    return `<tr><td>Set ${i+1} (${esc(s.pair)})</td>
+      <td><label><input type="radio" name="m${i}" data-stage="${i}" value="1" ${b?'checked':''}> grey blank</label></td>
+      <td><label><input type="radio" name="m${i}" data-stage="${i}" value="0" ${!b?'checked':''}> straight cut</label></td>
+      <td>${custom ? 'changed here' : 'from CONFIG'}</td></tr>`; }).join('');
+  const pairs = Object.keys(S.pairs).map(k => { const p = S.pairs[k]; return p ? `<tr><td>${esc(k)}</td><td>${esc(p.source)} ${p.w}×${p.h}</td><td>${esc(p.answers.join(' / '))}</td><td>${esc(JSON.stringify(p.quadrant))}</td></tr>` : `<tr><td>${esc(k)}</td><td colspan="3">not loaded</td></tr>`; }).join('');
+  const cols = rows.length ? Object.keys(rows[0]) : [];
+  const table = rows.length ? `<div class="tablewrap"><table><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>${rows.slice().reverse().map(r=>`<tr>${cols.map(c=>`<td>${esc(r[c]??'')}</td>`).join('')}</tr>`).join('')}</table></div>` : '<p>No results yet.</p>';
+  $('#fac').innerHTML = `
+    <h2>Facilitator panel</h2>
+    ${CONFIG.ENTRY_LOCK ? `<p>Entry key <span class="ans">${esc(CONFIG.ENTRY_LOCK.answer.shape)}, ${esc(CONFIG.ENTRY_LOCK.answer.colour)}, ${esc(CONFIG.ENTRY_LOCK.answer.number)}</span>
+      ${$('#scrEntry').classList.contains('on') ? '<button data-act="unlock">Open the door (skip the key)</button>' : ''}</p>` : ''}
+    <h3>Current set</h3>${cur}
+    <h3>Display mode per set (flip between teams to counterbalance)</h3>
+    <table>${modes}</table>
+    <p style="color:var(--dim)">Takes effect from the next set that starts.</p>
+    <h3>Photo pairs loaded</h3>
+    <table><tr><th>Pair</th><th>Source</th><th>Accepted answers</th><th>Quadrant</th></tr>${pairs}</table>
+    <h3>Results (${rows.length} rows, kept on this device)</h3>
+    ${table}
+    <div class="row" style="margin-top:.6em">
+      <button class="primary" data-act="csv">Download CSV</button>
+      <button data-act="copycsv">Copy CSV</button>
+      <button data-act="clear">${Date.now() - clearArmedAt < 4000 ? 'Click again to delete ALL results' : 'Clear all results…'}</button>
+      <button data-act="close">Close</button>
+    </div>
+    <textarea id="csvBox" readonly hidden style="width:100%;height:8em;margin-top:.6em;font:13px monospace"></textarea>
+    <p style="color:var(--dim);margin-top:1em">Ctrl+Shift+F this panel · Ctrl+Shift+A flash the answer · Ctrl+Shift+H quadrant hint ·
+      on a tablet, press and hold the case title for 1.5 s.</p>`;
+}
+function openFac(){ renderFac(); $('#facOverlay').classList.add('on'); }
+function closeFac(){ $('#facOverlay').classList.remove('on'); }
+$('#fac').addEventListener('click', e => {
+  const a = e.target.closest('[data-act]'); if (!a) return;
+  const act = a.dataset.act;
+  if (act === 'hint') showHint();
+  if (act === 'reserve') swapReserve();
+  if (act === 'skip' && S.st && !S.st.solved){ closeFac(); solve(null, true); return; }
+  if (act === 'copycsv'){ copyCSV(loadRows()); return; }
+  if (act === 'csv') downloadCSV(loadRows(), 'puzzleB_change_blindness_results.csv');
+  if (act === 'clear'){ if (Date.now() - clearArmedAt < 4000){ lsDel(STORE); clearArmedAt = 0; toast('All results deleted'); } else clearArmedAt = Date.now(); }
+  if (act === 'unlock'){ closeFac(); unlockEntry(); return; }
+  if (act === 'close'){ closeFac(); return; }
+  renderFac();
+});
+$('#fac').addEventListener('change', e => {
+  const r = e.target; if (r.dataset.stage == null) return;
+  const ov = loadOverrides(); ov[r.dataset.stage] = r.value === '1'; saveOverrides(ov); renderFac();
+});
+$('#facOverlay').addEventListener('click', e => { if (e.target.id === 'facOverlay') closeFac(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeFac();
+  if (!(e.ctrlKey && e.shiftKey)) return;
+  const k = e.key.toLowerCase();
+  if (k === 'f'){ e.preventDefault(); $('#facOverlay').classList.contains('on') ? closeFac() : openFac(); }
+  if (k === 'a'){ e.preventDefault();
+    if ($('#scrEntry').classList.contains('on')){ const a = CONFIG.ENTRY_LOCK.answer; toast(`Key: ${a.shape}, ${a.colour}, ${a.number}`); }
+    else if (S.st) toast('Answer: ' + S.st.groups.map(gr => gr.answers[0]).join(' or ')); }
+  if (k === 'h'){ e.preventDefault(); showHint(); }
+});
+(() => { // long-press the title (tablets)
+  let h = null; const t = $('#title');
+  t.addEventListener('pointerdown', () => { h = setTimeout(openFac, 1500); });
+  ['pointerup','pointerleave','pointercancel'].forEach(ev => t.addEventListener(ev, () => clearTimeout(h)));
+  t.addEventListener('contextmenu', e => e.preventDefault());
+})();
+
+/* ------------------------------------------------------------- boot */
+(async () => {
+  const keys = [...new Set([...CONFIG.STAGES.map(s => s.pair), CONFIG.RESERVE_PAIR])];
+  const loaded = await Promise.all(keys.map(preparePair));
+  keys.forEach((k, i) => S.pairs[k] = loaded[i]);
+  const missing = CONFIG.STAGES.filter(s => !S.pairs[s.pair]).map(s => s.pair);
+  const b = $('#startBtn');
+  if (missing.length){ b.textContent = 'Missing photos: ' + missing.join(', '); return; }
+  b.disabled = false; b.textContent = 'Open the photographs';
+})();
+</script>
+</body>
+</html>

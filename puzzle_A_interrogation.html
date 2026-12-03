@@ -1,0 +1,919 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Case 475 — The Interrogation</title>
+<script>
+/* =====================================================================
+   PARAMETERS — retune these after playtesting. No other code needs to
+   change. Times are in seconds unless named _MS.
+   ===================================================================== */
+const CONFIG = {
+  // Entry lock: players confront the accomplice with the four things they moved in the crime scene
+  // photographs (the evidence words that Puzzle B hands over). Each line lists every name accepted
+  // for one object; the four can be typed in any order. If the group shoots real photos, make these
+  // match the answers in Puzzle B's PAIRS. Set ENTRY_EVIDENCE: null to remove the lock.
+  ENTRY_EVIDENCE: [
+    ['lighter','cigarette lighter','zippo','bic'],
+    ['key','brass key','gold key','door key','keyring','key ring'],
+    ['pills','pill bottle','pill jar','pill pot','pill container','medicine','medication','tablets','prescription','bottle'],
+    ['photo','photograph','polaroid','picture','snapshot','print'],
+  ],
+
+  BADGE_CODE: '4719',          // the 4-digit badge number of the dirty cop: the final answer of the escape room
+
+  // Which part of the evidence earns each digit. Two digits come from the
+  // statement and two from the polygraph, so neither stream can be dropped.
+  //   'fact1'..'fact4'  the case-note question with that id answered correctly
+  //   'spikeHits'       at least SPIKE_HIT_RATE of spikes tapped in time
+  //   'spikeCount'      the reported spike count is exactly right
+  CODE_DIGITS: [
+    ['fact1', 'fact2'],   // digit 1: who and where
+    ['fact3', 'fact4'],   // digit 2: car and drop-off
+    ['spikeHits'],        // digit 3: logged the spikes as they happened
+    ['spikeCount'],       // digit 4: counted them correctly
+  ],
+  // Accept small spelling slips in case-note answers, so a wrong answer means a
+  // missed fact rather than a misspelling. Words of 1-4 letters must be exact,
+  // 5-6 letters may be 1 letter off, 7+ letters may be 2 off (a swapped pair of
+  // letters counts as 1). Set false to require exact spelling.
+  TYPO_TOLERANCE: true,
+  SPIKE_HIT_RATE: 0.75,        // fraction of spikes that must be tapped for 'spikeHits'
+  SPIKE_WINDOW_S: 1.5,         // a tap up to this long after a spike counts as a hit
+  SPIKE_END_MARGIN_S: 4,       // the last spike lands at least this long before the statement ends
+  END_TAIL_S: 0.5,             // after the statement and the last spike's tap window, the round ends this much later
+  REPLAYS_ALLOWED: 1,          // replays per round (each replay restarts the statement and the polygraph)
+
+  // Polygraph modality for round 1; round 2 automatically uses the other one.
+  // 'audio' = beeps over the statement, 'visual' = moving trace.
+  // The facilitator panel can flip this per team to counterbalance order.
+  ROUND1_MODE: 'audio',
+
+  // Auditory polygraph
+  BEEP_HZ: 1000, BEEP_MS: 180, BEEP_VOLUME: 0.25,
+
+  // Visual polygraph. Spikes fade after TRACE_PERSIST_S so a visual spike is
+  // about as fleeting as a beep: the rounds then differ in modality, not in
+  // how long the evidence stays available.
+  TRACE_WINDOW_S: 2.5, TRACE_PERSIST_S: 1.2, TRACE_SPIKE_WIDTH_S: 0.12,
+  TRACE_DISTRACTOR_SIZE: 0.3,  // small non-spike wobbles (0 = none); fraction of a real spike's height
+
+  // Placeholder voice (used only when a round's audioFile is missing)
+  TTS_RATE: 1.0,
+
+  TIME_LIMIT_S: null,          // e.g. 600 shows a countdown; null counts up
+
+  // Two matched rounds: same number of facts, same number of spikes, same
+  // duration. Put recordings in the audio/ folder beside this page (.m4a from a
+  // phone voice memo works in Chrome and Safari). Until a file exists, the
+  // script below is read aloud by the computer's built-in voice.
+  // spikes: seconds from the start of the statement. Round 2 uses the same
+  // intervals as round 1 in reverse order: matched load, but not learnable.
+  // With a recording, the times are used as written; if the recording is too
+  // short for them, they are squeezed proportionally to end SPIKE_END_MARGIN_S
+  // before it does. With the built-in voice, whose speed varies by computer,
+  // each spike is pinned to the same point in the script (a spike at 36 s of a
+  // 72 s durationS lands halfway through the words) and timed from the voice's
+  // measured pace, so spikes always fall inside the speech.
+  ROUNDS: [
+    {
+      audioFile: 'audio/round1.m4a',
+      durationS: 72,
+      spikes: [5.0, 13.5, 19.0, 31.0, 38.5, 52.0, 63.5],
+      questions: [
+        { id:'fact1', q:'Who did the suspect meet?',                    accept:['vivian','smith'] },
+        { id:'fact2', q:'Where did they meet?',                         accept:['copper kettle','kettle','copper'] },
+        { id:'fact3', q:'What car does the suspect drive?',             accept:['mercedes','merc','benz'] },
+        { id:'fact4', q:'Which street was the passenger dropped on?',   accept:['juniper'] },
+      ],
+      script: [
+        "Look, I've already told the other officer everything.",
+        "I left work around the usual time, maybe a little later. I honestly don't remember.",
+        "Traffic was terrible. It always is on a Thursday.",
+        "I stopped for coffee at the Copper Kettle, the little place near the station.",
+        "I go there most nights. The staff know me.",
+        "I sat by the window for a while and read the paper.",
+        "Then Vivian Smith came in. We used to work together, years ago.",
+        "We talked about nothing, really. Her kids, the weather, the usual.",
+        "She said she needed a lift, so I said fine.",
+        "We walked out to the car park and got into my Mercedes.",
+        "It's an old car. It makes a noise when it rains, but it runs.",
+        "I dropped her on Juniper Lane, outside the blue house on the corner.",
+        "I didn't go in. I didn't even turn the engine off.",
+        "After that I drove straight home, and I went to bed.",
+        "I didn't see anyone else, and I didn't speak to anyone else.",
+        "That's all there is to it. I don't know what else you want me to say.",
+        "Can I go now? My lawyer is on the way.",
+      ],
+    },
+    {
+      audioFile: 'audio/round2.m4a',
+      durationS: 72,
+      spikes: [5.0, 16.5, 30.0, 37.5, 49.5, 55.0, 63.5],
+      questions: [
+        { id:'fact1', q:'Who sat down next to the suspect?',            accept:['theo','williams'] },
+        { id:'fact2', q:'Where was the suspect drinking?',              accept:['lighthouse'] },
+        { id:'fact3', q:'What car does the suspect drive?',             accept:['volkswagen','vw','volks'] },
+        { id:'fact4', q:'Which street was the passenger dropped on?',   accept:['kingsway'] },
+      ],
+      script: [
+        "I've been sitting here for an hour, so let's get this over with.",
+        "I finished my shift late, I think, but I wasn't watching the clock.",
+        "It was raining hard. The roads were a mess.",
+        "I went for a drink at the Lighthouse Tavern, down by the harbour.",
+        "I'm in there most weekends. Everybody knows my face.",
+        "I had one drink at the bar and watched the match on the television.",
+        "Then Theo Williams sat down next to me. He's my sister's old neighbour.",
+        "We chatted about this and that. Football, his job, nothing important.",
+        "He asked if I could drive him home, so I said alright.",
+        "We went out the back and got into my Volkswagen.",
+        "The heater's broken and the radio only gets one station, but it gets me around.",
+        "I left him on Kingsway Crescent, by the bakery with the green awning.",
+        "I didn't get out. I didn't even put the handbrake on.",
+        "Then I went home, and I stayed home for the rest of the night.",
+        "Nobody called me, and nobody came round.",
+        "That's the truth, start to finish. I don't know what more you want.",
+        "Are we done? My lawyer will be here any minute.",
+      ],
+    },
+  ],
+
+  // Shown once the badge number is accepted: the handoff to the next puzzle.
+  HANDOFF_HTML:
+    '<p>Badge accepted. The accomplice\'s story falls apart, and the polygraph says the rest.</p>' +
+    '<p>This is the badge number of the dirty cop who ordered the evidence tampered with.</p>' +
+    '<p>Take it, with the evidence from the photographs, to the Moment of Truth.</p>',
+};
+</script>
+<style>
+:root{--bg:#0d0e11;--panel:#16181d;--line:#2a2d35;--ink:#ece8df;--dim:#9a968d;--amber:#e3b04b;--red:#e0574a;--green:#5cbf78;--trace:#7fe0a0}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:clamp(17px,0.9vw + 9px,26px);-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+header{display:flex;align-items:center;gap:1em;padding:.45em 1em;border-bottom:1px solid var(--line);background:#111317;position:sticky;top:0;z-index:5}
+#title{font-weight:700;letter-spacing:.04em;flex:1;line-height:1.15;touch-action:none}
+#title small{display:block;font-weight:500;color:var(--dim);font-size:.62em;letter-spacing:.14em;text-transform:uppercase}
+#roundLabel{color:var(--dim);font-size:.85em}
+#timer{font-variant-numeric:tabular-nums;font-size:1.6em;font-weight:700;color:var(--amber);min-width:3.4em;text-align:right}
+#timer.low{color:var(--red)}
+button{font:inherit;color:var(--ink);background:#262a33;border:1px solid #3a3f4a;border-radius:.4em;padding:.4em 1em;min-height:2.3em;cursor:pointer;touch-action:manipulation}
+button:hover{background:#30353f}
+button.primary{background:var(--amber);color:#1a1405;border-color:var(--amber);font-weight:700}
+button.primary:hover{filter:brightness(1.08)}
+button:disabled{opacity:.45;cursor:default}
+button.big{font-size:1.15em;padding:.55em 1.6em}
+main{padding:.8em 1em 1.5em;display:flex;flex-direction:column;align-items:center}
+.screen{display:none;width:100%;max-width:1300px;flex-direction:column;align-items:center;gap:.8em}
+.screen.on{display:flex}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:.6em;padding:1.3em 1.8em;max-width:48em;width:100%;margin-top:1em}
+h1{margin:.1em 0 .5em;font-size:1.8em}
+h2{margin:.2em 0 .5em;font-size:1.3em}
+.lede{font-size:1.1em;line-height:1.45;margin:.45em 0}
+.callout{font-size:1.15em;line-height:1.45;margin:.8em 0 1em;padding:.8em 1em;border:2px solid var(--amber);border-radius:.5em;background:rgba(227,176,75,.08)}
+.callout b{color:var(--amber)}
+.callout button{margin-top:.6em}
+.listen{display:grid;grid-template-columns:1fr 1fr;gap:.4em .8em;margin:.6em 0 1em;padding:0;list-style:none}
+.listen li{background:#0f1014;border:1px solid var(--line);border-radius:.4em;padding:.45em .7em}
+label.field{display:block;margin:1em 0 .8em;color:var(--dim)}
+input[type=text],input[type=number]{font:inherit;font-size:1.05em;color:var(--ink);background:#0b0c0f;border:1px solid #444a56;border-radius:.4em;padding:.4em .7em;width:100%;-webkit-user-select:text;user-select:text}
+input:focus{outline:2px solid var(--amber);outline-offset:1px}
+.status{color:var(--dim);font-size:1em;text-align:center;min-height:1.4em}
+.status b{color:var(--ink)}
+.poly{width:100%;background:#050806;border:1px solid #1d2a22;border-radius:.4em;position:relative;overflow:hidden}
+#trace{display:block;width:100%;height:auto}
+.polyAudio{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;color:#5e7a68;font-size:1.1em;letter-spacing:.12em;text-transform:uppercase;gap:.3em}
+.polyAudio .spk{font-size:2.2em}
+.controls{display:flex;gap:.6em;flex-wrap:wrap;justify-content:center}
+#spikeBtn{width:100%;max-width:30em;font-size:1.7em;font-weight:800;letter-spacing:.12em;padding:.7em;background:#3a1714;border-color:#7b2b24;color:#ffd9d4;border-width:2px}
+#spikeBtn.flash{background:var(--red);color:#fff}
+#spikeBtn:disabled{opacity:.35}
+.qs{display:grid;gap:.9em;margin:.6em 0 1.1em}
+.qs label{display:block;color:var(--dim);margin-bottom:.25em}
+.badge{display:flex;gap:.35em;justify-content:center;margin:.5em 0 .3em}
+.badge span{width:2em;height:2.4em;display:flex;align-items:center;justify-content:center;font-size:1.6em;font-weight:800;border:2px solid #444a56;border-radius:.3em;background:#0b0c0f;font-variant-numeric:tabular-nums}
+.badge span.got{border-color:var(--amber);color:var(--amber)}
+.badge-note{color:var(--dim);font-size:.85em;text-align:center}
+table{border-collapse:collapse;width:100%;font-size:.9em;margin:.6em 0}
+th,td{border-bottom:1px solid var(--line);padding:.35em .5em;text-align:left;vertical-align:top}
+th{color:var(--dim);font-weight:600}
+td.ok{color:var(--green)} td.no{color:var(--red)}
+.evid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8em;margin:1em 0 1.2em}
+.evid label{display:block;color:var(--dim)}
+.evid input{margin-top:.3em}
+@media(max-width:560px){.evid{grid-template-columns:1fr}}
+.keypad{display:grid;grid-template-columns:repeat(3,4.2em);gap:.5em;justify-content:center;margin:.8em 0}
+.keypad button{font-size:1.5em;min-height:2.2em;padding:0}
+#lockDisplay{font-size:2.6em;font-weight:800;letter-spacing:.35em;text-align:center;font-variant-numeric:tabular-nums;min-height:1.3em;color:var(--amber)}
+.feedback{min-height:1.5em;font-weight:700;font-size:1.15em;text-align:center}
+.feedback.good{color:var(--green)} .feedback.bad{color:var(--red)}
+.shake{animation:shake .35s}
+@keyframes shake{20%,60%{transform:translateX(-10px)}40%,80%{transform:translateX(10px)}}
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:20;display:none;overflow:auto;padding:2em 1em}
+.overlay.on{display:block}
+.fac{background:var(--panel);border:1px solid var(--amber);border-radius:.6em;max-width:62em;margin:0 auto;padding:1.2em 1.5em;font-size:.8em;-webkit-user-select:text;user-select:text}
+.fac h2{color:var(--amber)}
+.fac h3{margin:1.3em 0 .4em;font-size:1em;color:var(--dim);text-transform:uppercase;letter-spacing:.08em}
+.fac .row{display:flex;flex-wrap:wrap;gap:.5em}
+.fac .ans{font-size:1.4em;color:var(--amber);font-weight:700}
+.fac .tablewrap{max-height:22em;overflow:auto;border:1px solid var(--line);border-radius:.3em}
+.fac table{font-size:.85em;white-space:nowrap}
+#toast{position:fixed;left:50%;bottom:1.5em;transform:translateX(-50%);background:#000;border:1px solid var(--amber);color:var(--amber);padding:.6em 1.2em;border-radius:.5em;font-weight:700;display:none;z-index:30;font-size:1.1em}
+</style>
+</head>
+<body>
+<header>
+  <div id="title">Case 475 · Exhibit 8<small>The Interrogation</small></div>
+  <div id="roundLabel"></div>
+  <div id="timer">00:00</div>
+  <button id="resetBtn" title="Reset for the next team">Reset</button>
+</header>
+
+<main>
+  <section class="screen" id="scrEntry">
+    <div class="card" style="max-width:40em">
+      <h1>The Interrogation Room</h1>
+      <p class="lede">The officer who tampered with the crime scene is in the room. They swear they never touched a thing.</p>
+      <p class="lede"><b>Confront them with the four things they moved.</b></p>
+      <form class="evid" id="evidForm" autocomplete="off">
+        <label>Evidence 1<input type="text" id="ev0" spellcheck="false"></label>
+        <label>Evidence 2<input type="text" id="ev1" spellcheck="false"></label>
+        <label>Evidence 3<input type="text" id="ev2" spellcheck="false"></label>
+        <label>Evidence 4<input type="text" id="ev3" spellcheck="false"></label>
+        <button type="submit" hidden></button>
+      </form>
+      <div class="controls"><button class="primary big" id="evidBtn">Show them the evidence</button></div>
+      <div class="feedback" id="evidFeedback" style="margin-top:.6em"></div>
+    </div>
+  </section>
+
+  <section class="screen" id="scrStart">
+    <div class="card">
+      <h1>The Interrogation</h1>
+      <p class="lede">The accomplice will account for where they were, but you only have sixty seconds before their lawyer arrives.</p>
+      <p class="lede">Take the statement <b>and</b> watch the polygraph. The badge number of the dirty cop they were covering for is sealed until the evidence is complete — it needs both.</p>
+      <label class="field">Team name
+        <input type="text" id="team" autocomplete="off" spellcheck="false" placeholder="e.g. Team 3">
+      </label>
+      <button class="primary big" id="startBtn">Bring in the suspect</button>
+    </div>
+  </section>
+
+  <section class="screen" id="scrBrief">
+    <div class="card">
+      <h2 id="briefTitle"></h2>
+      <p class="lede">Listen to the statement for:</p>
+      <ul class="listen" id="briefListen"></ul>
+      <div class="callout" id="briefPoly"></div>
+      <p class="lede">Each time the polygraph spikes, press <b>SPIKE</b> (or the space bar). You will also be asked how many spikes there were.</p>
+      <button class="primary big" id="beginRoundBtn">Start the statement</button>
+    </div>
+  </section>
+
+  <section class="screen" id="scrRound">
+    <div class="status" id="roundStatus"></div>
+    <div class="poly" id="polyBox">
+      <canvas id="trace" width="1200" height="360"></canvas>
+      <div class="polyAudio" id="polyAudio" hidden><div class="spk">🔊</div><div>Polygraph output · audio channel</div><div style="font-size:.75em">each spike sounds a tone</div></div>
+    </div>
+    <button id="spikeBtn" disabled>SPIKE</button>
+    <div class="controls">
+      <button id="playBtn" class="primary">Play</button>
+      <button id="replayBtn">Replay from start</button>
+    </div>
+  </section>
+
+  <section class="screen" id="scrNotes">
+    <div class="card">
+      <h2>Case notes</h2>
+      <form id="notesForm" autocomplete="off">
+        <div class="qs" id="notesQs"></div>
+        <button class="primary big" type="submit">File the notes</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="screen" id="scrResult">
+    <div class="card">
+      <h2 id="resultTitle">Evidence review</h2>
+      <div class="badge" id="badgeView"></div>
+      <div class="badge-note">Digits 1–2 come from the statement · digits 3–4 come from the polygraph</div>
+      <table id="resultTable"></table>
+      <div class="controls" style="margin-top:.8em">
+        <button class="primary big" id="nextRoundBtn">Bring the suspect back</button>
+        <button class="big" id="toLockBtn">Enter badge number</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen" id="scrLock">
+    <div class="card" style="max-width:30em">
+      <h2 style="text-align:center">Badge number</h2>
+      <div class="badge" id="lockHint"></div>
+      <div id="lockDisplay">····</div>
+      <div class="keypad" id="keypad"></div>
+      <div class="feedback" id="lockFeedback"></div>
+      <div class="controls"><button id="backToResultsBtn">Back to the evidence</button></div>
+    </div>
+  </section>
+
+  <section class="screen" id="scrDone">
+    <div class="card">
+      <h1>The dirty cop’s badge</h1>
+      <div id="handoff" class="lede"></div>
+      <div class="badge" id="doneBadge"></div>
+    </div>
+  </section>
+</main>
+
+<div class="overlay" id="facOverlay"><div class="fac" id="fac"></div></div>
+<div id="toast"></div>
+
+<script>
+'use strict';
+/* ---------------------------------------------------------------- utils */
+const $ = s => document.querySelector(s);
+const now = () => performance.now();
+const STORE = 'psy475_puzzleA_results';
+const ORDER_KEY = 'psy475_puzzleA_round1_mode';
+
+function fmt(sec){ sec = Math.max(0, Math.floor(sec)); return String(Math.floor(sec/60)).padStart(2,'0') + ':' + String(sec%60).padStart(2,'0'); }
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function toast(msg, ms=3500){ const t=$('#toast'); t.textContent=msg; t.style.display='block'; clearTimeout(toast.h); toast.h=setTimeout(()=>t.style.display='none', ms); }
+function show(id){ document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id)); }
+function shake(el){ el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
+
+const STOP = new Set(['the','a','an','some','his','her','their','its','my','that','this','of','mr','mrs','ms']);
+function singular(w){ if (w.length>3 && /(ch|sh|x|ss)es$/.test(w)) return w.slice(0,-2); if (w.length>3 && /[^s]s$/.test(w)) return w.slice(0,-1); return w; }
+function tokens(s){ return String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(w => w && !STOP.has(w)).map(singular); }
+// Edit distance counting insertions, deletions, substitutions and adjacent swaps.
+function osa(a, b){
+  const d = Array.from({length: a.length + 1}, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++){
+    const c = a[i-1] === b[j-1] ? 0 : 1;
+    d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + c);
+    if (i > 1 && j > 1 && a[i-1] === b[j-2] && a[i-2] === b[j-1]) d[i][j] = Math.min(d[i][j], d[i-2][j-2] + 1);
+  }
+  return d[a.length][b.length];
+}
+function slack(word){ return word.length <= 4 ? 0 : word.length <= 6 ? 1 : 2; }
+function tokClose(x, y){ return x === y || (CONFIG.TYPO_TOLERANCE && osa(x, y) <= slack(y)); }
+// Returns 'exact', 'typo' (accepted only thanks to typo tolerance) or false.
+function matchAnswer(input, answers){
+  const it = tokens(input);
+  if (!it.length) return false;
+  let typo = false;
+  for (const a of answers){
+    const at = tokens(a); if (!at.length) continue;
+    for (let i = 0; i + at.length <= it.length; i++){
+      const run = it.slice(i, i + at.length);
+      if (run.every((x, j) => x === at[j])) return 'exact';
+      if (run.every((x, j) => tokClose(x, at[j]))) typo = true;
+    }
+    // words run together or split apart: "copperkettle", "volks wagen"
+    if (tokClose(it.join(''), at.join(''))) typo = true;
+  }
+  return typo ? 'typo' : false;
+}
+
+// Storage that still works where the browser blocks localStorage (e.g. a page opened from a hosted link):
+// results then live in memory until the tab is closed, so copy the CSV before closing.
+function memStore(){ return window.__psyMem || (window.__psyMem = {}); }
+function lsGet(k){ try { const v = localStorage.getItem(k); if (v != null) return v; } catch(e){} return memStore()[k] ?? null; }
+function lsSet(k, v){ memStore()[k] = v; try { localStorage.setItem(k, v); } catch(e){} }
+function lsDel(k){ delete memStore()[k]; try { localStorage.removeItem(k); } catch(e){} }
+// Click-twice confirmation (pop-up confirmation boxes are blocked on some hosts)
+function confirmClick(btn, label, fn){
+  if (btn.dataset.armed){ clearTimeout(+btn.dataset.armed); delete btn.dataset.armed; btn.textContent = btn.dataset.orig; fn(); return; }
+  btn.dataset.orig = btn.textContent; btn.textContent = label;
+  btn.dataset.armed = setTimeout(() => { btn.textContent = btn.dataset.orig; delete btn.dataset.armed; }, 3000);
+}
+let clearArmedAt = 0;
+function loadRows(){ try { return JSON.parse(lsGet(STORE)) || []; } catch(e){ return []; } }
+function saveRow(r){ const rows = loadRows(); rows.push(r); try { lsSet(STORE, JSON.stringify(rows)); } catch(e){} }
+function round1Mode(){ try { const m = lsGet(ORDER_KEY); if (m === 'audio' || m === 'visual') return m; } catch(e){} return CONFIG.ROUND1_MODE; }
+function modeFor(i){ const m1 = round1Mode(); return i === 0 ? m1 : (m1 === 'audio' ? 'visual' : 'audio'); }
+
+function csvText(rows){
+  const cols = [...new Set(rows.flatMap(r => Object.keys(r)))];
+  const cell = v => { v = (v==null) ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g,'""') + '"' : v; };
+  return [cols.join(',')].concat(rows.map(r => cols.map(c => cell(r[c])).join(','))).join('\n');
+}
+// When the page is opened from its claude.ai link, downloads go through the viewer's save prompt.
+let DL = null;
+try { if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { DL = d; }, () => {}); } catch(e){}
+async function downloadCSV(rows, filename){
+  if (!rows.length){ toast('No results recorded yet'); return; }
+  let dl = DL;
+  if (!dl && window.claude && window.claude.use){ try { dl = await window.claude.use('downloads'); } catch(e){} }
+  if (dl){
+    try { await dl.save({ filename, data: csvText(rows) }); toast('CSV saved'); }
+    catch(e){ if (e && e.code === 'declined') toast('Download cancelled'); else copyCSV(rows); }
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csvText(rows)], {type:'text/csv'}));
+  a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+}
+// Copy CSV: works where downloads are blocked. Paste into Excel/Sheets or a text file saved as .csv.
+async function copyCSV(rows){
+  if (!rows.length){ toast('No results recorded yet'); return; }
+  const txt = csvText(rows), box = document.getElementById('csvBox');
+  try { await navigator.clipboard.writeText(txt); toast('CSV copied: paste it into Excel or Google Sheets'); }
+  catch(e){ if (box){ box.value = txt; box.hidden = false; box.focus(); box.select(); } toast('Copy blocked: the CSV is in the box below, press Ctrl/Cmd+C'); }
+}
+
+/* --------------------------------------------------------------- audio */
+let actx = null;
+function audioCtx(){ if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); return actx; }
+function beep(){
+  const c = audioCtx(), t = c.currentTime, d = CONFIG.BEEP_MS/1000;
+  const o = c.createOscillator(), gn = c.createGain();
+  o.type = 'sine'; o.frequency.value = CONFIG.BEEP_HZ;
+  gn.gain.setValueAtTime(0, t); gn.gain.linearRampToValueAtTime(CONFIG.BEEP_VOLUME, t + .008);
+  gn.gain.setValueAtTime(CONFIG.BEEP_VOLUME, t + d - .02); gn.gain.linearRampToValueAtTime(0, t + d);
+  o.connect(gn).connect(c.destination); o.start(t); o.stop(t + d + .02);
+}
+
+// Probe each round's recording once at load; fall back to the built-in voice.
+const SOURCES = [];
+function probeAudio(src){
+  return new Promise(res => {
+    if (!src) return res(null);
+    const a = new Audio(); let done = false;
+    const fin = v => { if (!done){ done = true; res(v); } };
+    a.preload = 'auto';
+    a.addEventListener('loadedmetadata', () => fin(a));
+    a.addEventListener('error', () => fin(null));
+    setTimeout(() => fin(null), 5000);
+    a.src = src; a.load();
+  });
+}
+let ttsVoice = null;
+function pickVoice(){
+  if (!('speechSynthesis' in window)) return;
+  const vs = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang));
+  ttsVoice = vs.find(v => v.localService && /en-GB/i.test(v.lang)) || vs.find(v => v.localService) || vs[0] || null;
+}
+if ('speechSynthesis' in window){ pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+
+// A statement player with one interface for both sources.
+function makeStatement(i, onEnd, onSentence){
+  const cfg = CONFIG.ROUNDS[i], file = SOURCES[i];
+  if (file){
+    let gen = 0;
+    return { kind:'recording',
+      start(){ gen++; const g = gen; file.currentTime = 0; file.onended = () => { if (g === gen) onEnd(); }; file.play(); },
+      pause(){ file.pause(); }, resume(){ file.play(); },
+      stop(){ gen++; file.onended = null; file.pause(); file.currentTime = 0; } };
+  }
+  if ('speechSynthesis' in window){
+    let gen = 0, keep = [];
+    return { kind:'built-in voice (placeholder)', tts:true,
+      start(){
+        gen++; const g = gen; speechSynthesis.cancel(); speechSynthesis.resume(); keep = [];
+        cfg.script.forEach((line, k) => {
+          const u = new SpeechSynthesisUtterance(line);
+          u.rate = CONFIG.TTS_RATE; if (ttsVoice){ u.voice = ttsVoice; u.lang = ttsVoice.lang; } else u.lang = 'en-GB';
+          if (onSentence) u.onstart = () => { if (g === gen) onSentence(k); };
+          if (k === cfg.script.length - 1) u.onend = () => { if (g === gen) onEnd(); };
+          keep.push(u); speechSynthesis.speak(u);
+        });
+      },
+      pause(){ speechSynthesis.pause(); }, resume(){ speechSynthesis.resume(); },
+      stop(){ gen++; speechSynthesis.cancel(); speechSynthesis.resume(); } };
+  }
+  return { kind:'none (silent: no recording, no voice)', start(){}, pause(){}, resume(){}, stop(){}, silent:true };
+}
+
+/* ---------------------------------------------------------- polygraph */
+const cv = $('#trace'), g = cv.getContext('2d');
+// deterministic distractor wobbles, re-seeded per round
+function distractorsFor(i){
+  let a = 1234 + i*977; const rnd = () => { a = (a*1103515245 + 12345) & 0x7fffffff; return a / 0x7fffffff; };
+  const out = []; for (let t = 3 + rnd()*3; t < 120; t += 3 + rnd()*5) out.push(t); return out;
+}
+function gauss(t, c, w){ const z = (t - c)/w; return Math.exp(-z*z); }
+function channels(t, spikes, distract){
+  const pneumo = .55*Math.sin(2*Math.PI*t/4.1) + .12*Math.sin(2*Math.PI*t/1.37 + 1);
+  let gsr = .18*Math.sin(2*Math.PI*t/6.3) + .07*Math.sin(2*Math.PI*t/.93 + 2);
+  for (const s of spikes) if (t >= s - .5 && t <= s + .5) gsr += 1.6*gauss(t, s, CONFIG.TRACE_SPIKE_WIDTH_S);
+  if (CONFIG.TRACE_DISTRACTOR_SIZE) for (const d of distract) if (t >= d - .5 && t <= d + .5) gsr += 1.6*CONFIG.TRACE_DISTRACTOR_SIZE*gauss(t, d, .18);
+  const ph = (t % .86)/.86;
+  const cardio = ph < .08 ? Math.sin(ph/.08*Math.PI)*.9 : (ph < .16 ? -Math.sin((ph-.08)/.08*Math.PI)*.3 : .05*Math.sin(ph*Math.PI*2));
+  return [pneumo, gsr, cardio];
+}
+function drawTrace(t, spikes, distract){
+  const W = cv.width, H = cv.height, win = CONFIG.TRACE_WINDOW_S, per = CONFIG.TRACE_PERSIST_S;
+  g.fillStyle = '#050806'; g.fillRect(0,0,W,H);
+  g.strokeStyle = 'rgba(80,140,100,.12)'; g.lineWidth = 1;
+  for (let x = 0; x < W; x += W/20){ g.beginPath(); g.moveTo(x,0); g.lineTo(x,H); g.stroke(); }
+  for (let y = 0; y < H; y += H/12){ g.beginPath(); g.moveTo(0,y); g.lineTo(W,y); g.stroke(); }
+  const rows = [H*.2, H*.58, H*.86], amps = [H*.08, H*.2, H*.08];
+  const labels = ['PNEUMO', 'GSR', 'CARDIO'];
+  g.font = `${Math.round(H/20)}px ui-monospace,Menlo,monospace`; g.fillStyle = 'rgba(127,224,160,.35)';
+  labels.forEach((l, k) => g.fillText(l, 10, rows[k] - amps[k] - 6));
+  const N = 300, dt = win / N;
+  for (let k = 0; k < 3; k++){
+    g.lineWidth = k === 1 ? 3.5 : 2.5; g.lineCap = 'round';
+    let prev = null;
+    for (let n = 0; n <= N; n++){
+      const ts = t - win + n*dt; const x = n/N * (W - 30);
+      if (ts < 0){ prev = null; continue; }
+      const y = rows[k] - channels(ts, spikes, distract)[k]*amps[k];
+      const age = t - ts, alpha = Math.max(0, 1 - age/per);
+      if (prev && alpha > 0){ g.strokeStyle = `rgba(127,224,160,${alpha.toFixed(3)})`; g.beginPath(); g.moveTo(prev[0], prev[1]); g.lineTo(x, y); g.stroke(); }
+      prev = [x, y];
+    }
+    if (prev){ g.fillStyle = '#c8ffd9'; g.beginPath(); g.arc(prev[0], prev[1], 5, 0, 7); g.fill(); }
+  }
+}
+function drawIdleTrace(){ drawTrace(0, [], []); }
+
+/* ------------------------------------------------------------- game */
+const S = { team:'', runId:'', t0:null, tEnd:null, round:-1, results:[], digits:[false,false,false,false], done:false };
+let R = null;   // the round being played
+
+function elapsed(){ return R ? R.acc + (R.playing ? (now() - R.startedAt)/1000 : 0) : 0; }
+
+function showBrief(i){
+  S.round = i;
+  const cfg = CONFIG.ROUNDS[i], mode = modeFor(i);
+  $('#roundLabel').textContent = `Round ${i+1} of ${CONFIG.ROUNDS.length}`;
+  $('#briefTitle').textContent = `Round ${i+1}`;
+  $('#briefListen').innerHTML = cfg.questions.map(q => `<li>${esc(q.q.replace(/\?$/, ''))}</li>`).join('');
+  $('#briefPoly').innerHTML = mode === 'audio'
+    ? '<b>In this round the polygraph is connected to the speaker.</b> You will not see the trace. ' +
+      'Every time the suspect\'s readings spike, you will hear a short <b>tone</b> over the statement.' +
+      '<br><button type="button" id="sampleToneBtn">▶ Hear the tone</button>'
+    : '<b>In this round the polygraph trace is on screen.</b> ' +
+      'Every time the suspect\'s readings spike, the <b>GSR line</b> jumps.';
+  const st = $('#sampleToneBtn'); if (st) st.addEventListener('click', () => beep());
+  show('scrBrief');
+}
+
+// Built-in voice: pin each nominal spike time to a sentence + word offset.
+function planVoiceSpikes(cfg){
+  const wc = cfg.script.map(l => l.trim().split(/\s+/).length);
+  const start = []; let tot = 0; wc.forEach(n => { start.push(tot); tot += n; });
+  const marginWords = CONFIG.SPIKE_END_MARGIN_S / 0.33;
+  return { start, total: tot, items: cfg.spikes.slice().sort((a,b)=>a-b).map(sec => {
+    const w = Math.min(sec / cfg.durationS * tot, tot - marginWords);
+    let k = 0; while (k < wc.length - 1 && start[k+1] <= w) k++;
+    return { k, offsetWords: w - start[k] };
+  }) };
+}
+function onSentenceStart(k){
+  if (!R || !R.plan) return;
+  const t = elapsed();
+  // seconds per word so far, including pauses between sentences; a guess for the first sentence
+  const secPerWord = (k > 0 && R.plan.start[k] > 0) ? t / R.plan.start[k] : 0.33;
+  for (const it of R.plan.items) if (it.k === k) R.spikes.push(t + Math.max(0.4, it.offsetWords * secPerWord));
+  R.spikes.sort((a,b) => a-b);
+  if (R.spikes.length === R.plan.items.length) R.lastSpike = R.spikes[R.spikes.length-1];
+}
+// Recording: squeeze the written times only if the recording is too short for them.
+function fitToRecording(spikes, file){
+  const last = spikes.length ? spikes[spikes.length-1] : 0;
+  if (!file || !isFinite(file.duration)) return spikes;
+  const limit = file.duration - CONFIG.SPIKE_END_MARGIN_S;
+  return (last > limit && limit > 0) ? spikes.map(x => x * limit / last) : spikes;
+}
+
+function prepareRound(i){
+  const cfg = CONFIG.ROUNDS[i], mode = modeFor(i);
+  if (R && R.stmt) R.stmt.stop();
+  R = { i, cfg, mode, spikes: cfg.spikes.slice().sort((a,b)=>a-b), distract: distractorsFor(i),
+        acc:0, startedAt:0, playing:false, started:false, next:0, taps:[], replays:0, pauses:0,
+        stmtEnded:false, finished:false };
+  R.stmt = makeStatement(i, () => { if (R && R.i === i) R.stmtEnded = true; }, k => { if (R && R.i === i) onSentenceStart(k); });
+  if (R.stmt.tts){ R.plan = planVoiceSpikes(cfg); R.spikes = []; R.lastSpike = Infinity; R.timing = 'fitted to voice'; }
+  else if (R.stmt.kind === 'recording'){ R.spikes = fitToRecording(R.spikes, SOURCES[i]); R.timing = R.spikes[0] === cfg.spikes.slice().sort((a,b)=>a-b)[0] ? 'as written' : 'squeezed to recording'; }
+  else R.timing = 'as written';
+  if (!R.stmt.tts) R.lastSpike = R.spikes.length ? R.spikes[R.spikes.length-1] : 0;
+  $('#polyAudio').hidden = mode !== 'audio';
+  cv.style.visibility = mode === 'audio' ? 'hidden' : 'visible';
+  drawIdleTrace();
+  $('#playBtn').textContent = 'Play'; $('#playBtn').disabled = false;
+  $('#spikeBtn').disabled = true;
+  updateReplayBtn();
+  $('#roundStatus').innerHTML = 'Press <b>Play</b> when the team is ready.';
+  show('scrRound');
+}
+function updateReplayBtn(){
+  const left = CONFIG.REPLAYS_ALLOWED - R.replays;
+  $('#replayBtn').textContent = `Replay from start (${left} left)`;
+  $('#replayBtn').disabled = left <= 0 || !R.started;
+}
+function play(){
+  audioCtx();
+  if (!R.started){ R.started = true; R.stmt.start(); } else R.stmt.resume();
+  R.startedAt = now(); R.playing = true;
+  $('#playBtn').textContent = 'Pause'; $('#spikeBtn').disabled = false;
+  $('#roundStatus').innerHTML = '<b>Recording</b> · statement in progress';
+  updateReplayBtn();
+}
+function pause(){
+  R.acc = elapsed(); R.playing = false; R.pauses++; R.stmt.pause();
+  $('#playBtn').textContent = 'Resume'; $('#spikeBtn').disabled = true;
+  $('#roundStatus').innerHTML = '<b>Paused</b>';
+}
+function replay(){
+  if (R.replays >= CONFIG.REPLAYS_ALLOWED) return;
+  R.stmt.stop(); R.replays++;
+  Object.assign(R, { acc:0, playing:false, started:false, next:0, taps:[], stmtEnded:false });
+  if (R.plan){ R.spikes = []; R.lastSpike = Infinity; }
+  play();
+}
+function logSpike(){
+  if (!R || !R.playing || R.finished) return;
+  R.taps.push(elapsed());
+  const b = $('#spikeBtn'); b.classList.add('flash'); setTimeout(() => b.classList.remove('flash'), 120);
+}
+function loop(){
+  requestAnimationFrame(loop);
+  if (!R || R.finished || !$('#scrRound').classList.contains('on')) return;
+  const t = elapsed();
+  if (R.playing){
+    while (R.next < R.spikes.length && R.spikes[R.next] <= t){ if (R.mode === 'audio') beep(); R.next++; }
+    const ended = R.stmt.silent ? t >= R.cfg.durationS : R.stmtEnded;
+    const tail = CONFIG.SPIKE_WINDOW_S + CONFIG.END_TAIL_S;   // leave time to tap the last spike
+    if ((ended && t >= R.lastSpike + tail) || t >= R.cfg.durationS + 45) finishRound();
+  }
+  if (R.mode === 'visual') drawTrace(t, R.spikes.filter(s => s <= t + .5), R.distract);
+}
+requestAnimationFrame(loop);
+
+function scoreSpikes(spikes, taps, win){
+  const used = new Set(), rts = []; let hits = 0;
+  for (const s of spikes){
+    for (let k = 0; k < taps.length; k++){
+      if (used.has(k)) continue;
+      const d = taps[k] - s;
+      if (d >= -0.15 && d <= win){ used.add(k); hits++; rts.push(Math.max(0, d)); break; }
+    }
+  }
+  return { hits, n: spikes.length, falseTaps: taps.length - used.size,
+           meanRT: rts.length ? rts.reduce((a,b)=>a+b,0)/rts.length : null };
+}
+
+function finishRound(){
+  R.acc = elapsed(); R.finished = true; R.playing = false; R.stmt.stop();
+  R.spikes = R.spikes.filter(x => x <= R.acc);   // score only spikes that actually happened
+  $('#spikeBtn').disabled = true;
+  R.spikeScore = scoreSpikes(R.spikes, R.taps, CONFIG.SPIKE_WINDOW_S);
+  $('#notesQs').innerHTML = R.cfg.questions.map(q =>
+    `<div><label for="q_${q.id}">${esc(q.q)}</label><input type="text" id="q_${q.id}" autocomplete="off" spellcheck="false" autocapitalize="off"></div>`).join('') +
+    `<div><label for="q_count">How many times did the polygraph spike?</label><input type="number" id="q_count" inputmode="numeric" min="0" max="99"></div>`;
+  show('scrNotes');
+}
+
+$('#notesForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const facts = {}; let factsCorrect = 0;
+  R.cfg.questions.forEach(q => { const v = $('#q_' + q.id).value; const m = matchAnswer(v, q.accept), ok = !!m; facts[q.id] = { v, ok, typo: m === 'typo' }; if (ok) factsCorrect++; });
+  const countRaw = $('#q_count').value.trim(), count = countRaw === '' ? null : parseInt(countRaw, 10);
+  const sp = R.spikeScore;
+  const items = { spikeHits: sp.n > 0 && sp.hits/sp.n >= CONFIG.SPIKE_HIT_RATE, spikeCount: count === sp.n };
+  Object.keys(facts).forEach(k => items[k] = facts[k].ok);
+  const earned = CONFIG.CODE_DIGITS.map(req => req.every(k => items[k]));
+  earned.forEach((ok, k) => { if (ok) S.digits[k] = true; });
+
+  const res = {
+    team: S.team, run_id: S.runId, round: R.i + 1, polygraph_mode: R.mode, statement_source: R.stmt.kind,
+    facts_correct: factsCorrect, facts_total: R.cfg.questions.length,
+    facts_accepted_with_typo: Object.values(facts).filter(f => f.typo).length,
+    spikes_hit: sp.hits, spikes_total: sp.n, false_taps: sp.falseTaps,
+    mean_rt_s: sp.meanRT == null ? '' : sp.meanRT.toFixed(2),
+    count_reported: count == null ? '' : count, count_correct: count === sp.n ? 'yes' : 'no',
+    replays_used: R.replays, pauses: R.pauses, round_length_s: R.acc.toFixed(1),
+    digits_earned_this_round: earned.map((ok, k) => ok ? CONFIG.BADGE_CODE[k] : '_').join(''),
+    answers: R.cfg.questions.map(q => `${q.id}=${facts[q.id].v}`).join(' | '),
+    tap_times_s: R.taps.map(x => x.toFixed(2)).join(' '),
+    spike_times_s: R.spikes.map(x => x.toFixed(2)).join(' '), spike_timing: R.timing,
+    timestamp: new Date().toISOString(),
+  };
+  saveRow(res); S.results[R.i] = res;
+  showResults();
+});
+
+function badgeHTML(){ return [...CONFIG.BADGE_CODE].map((d, k) => S.digits[k] ? `<span class="got">${esc(d)}</span>` : '<span>?</span>').join(''); }
+function showResults(){
+  $('#roundLabel').textContent = 'Evidence review';
+  $('#badgeView').innerHTML = badgeHTML();
+  const rs = CONFIG.ROUNDS.map((_, i) => S.results[i]);
+  const head = '<tr><th></th>' + rs.map((r, i) => `<th>Round ${i+1}${r ? ' · polygraph ' + (r.polygraph_mode === 'audio' ? 'tones' : 'trace') : ''}</th>`).join('') + '</tr>';
+  const line = (label, fn) => '<tr><th>' + label + '</th>' + rs.map(r => r ? fn(r) : '<td>—</td>').join('') + '</tr>';
+  $('#resultTable').innerHTML = head +
+    line('Statement facts', r => `<td class="${r.facts_correct === r.facts_total ? 'ok' : 'no'}">${r.facts_correct} / ${r.facts_total}</td>`) +
+    line('Spikes logged in time', r => `<td class="${r.spikes_hit/r.spikes_total >= CONFIG.SPIKE_HIT_RATE ? 'ok' : 'no'}">${r.spikes_hit} / ${r.spikes_total}</td>`) +
+    line('Taps with no spike', r => `<td>${r.false_taps}</td>`) +
+    line('Average reaction', r => `<td>${r.mean_rt_s ? r.mean_rt_s + ' s' : '—'}</td>`) +
+    line('Spike count reported', r => `<td class="${r.count_correct === 'yes' ? 'ok' : 'no'}">${r.count_reported === '' ? '—' : r.count_reported}</td>`);
+  const hasNext = CONFIG.ROUNDS.some((_, i) => !S.results[i]);
+  $('#nextRoundBtn').hidden = !hasNext;
+  $('#resultTitle').textContent = S.digits.every(Boolean) ? 'The badge number is complete' : 'Evidence review';
+  show('scrResult');
+}
+$('#nextRoundBtn').addEventListener('click', () => { const i = CONFIG.ROUNDS.findIndex((_, k) => !S.results[k]); if (i >= 0) showBrief(i); });
+$('#toLockBtn').addEventListener('click', showLock);
+$('#backToResultsBtn').addEventListener('click', showResults);
+
+/* --------------------------------------------------------------- lock */
+let entry = '';
+function showLock(){
+  entry = ''; renderEntry(); $('#lockFeedback').textContent = ''; $('#lockFeedback').className = 'feedback';
+  $('#lockHint').innerHTML = badgeHTML();
+  $('#backToResultsBtn').hidden = !S.results.some(Boolean);
+  $('#roundLabel').textContent = 'Badge lock';
+  show('scrLock');
+}
+function renderEntry(){ $('#lockDisplay').textContent = (entry + '····').slice(0, CONFIG.BADGE_CODE.length); }
+$('#keypad').innerHTML = ['1','2','3','4','5','6','7','8','9','⌫','0','✓'].map(k => `<button data-k="${k}" ${k==='✓'?'class="primary"':''}>${k}</button>`).join('');
+function keyIn(k){
+  if (!$('#scrLock').classList.contains('on')) return;
+  if (k === '⌫'){ entry = entry.slice(0, -1); }
+  else if (k === '✓'){ checkCode(); return; }
+  else if (/^\d$/.test(k) && entry.length < CONFIG.BADGE_CODE.length){ entry += k; }
+  renderEntry();
+  if (entry.length === CONFIG.BADGE_CODE.length) setTimeout(checkCode, 150);
+}
+$('#keypad').addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (b) keyIn(b.dataset.k); });
+function checkCode(){
+  if (entry.length < CONFIG.BADGE_CODE.length) return;
+  const fb = $('#lockFeedback');
+  if (entry === CONFIG.BADGE_CODE){
+    saveRow({ team:S.team, run_id:S.runId, round:'lock', outcome:'badge accepted', total_time_s: ((now()-S.t0)/1000).toFixed(1), timestamp:new Date().toISOString() });
+    S.tEnd = now(); S.done = true;
+    $('#handoff').innerHTML = CONFIG.HANDOFF_HTML;
+    $('#doneBadge').innerHTML = [...CONFIG.BADGE_CODE].map(d => `<span class="got">${esc(d)}</span>`).join('');
+    $('#roundLabel').textContent = 'Complete';
+    show('scrDone');
+  } else {
+    fb.textContent = 'ACCESS DENIED'; fb.className = 'feedback bad'; shake($('#lockDisplay'));
+    entry = ''; setTimeout(renderEntry, 400);
+  }
+}
+
+/* ------------------------------------------------------- entry lock */
+// The accomplice talks only once all four objects from the crime scene photographs are named.
+// Boxes can be filled in any order; each box can count for one object only.
+function evidenceMatches(){
+  const items = CONFIG.ENTRY_EVIDENCE, vals = [0,1,2,3].map(i => $('#ev' + i).value);
+  const ok = vals.map(v => items.map(acc => !!matchAnswer(v, acc)));
+  let best = 0; const used = new Array(items.length).fill(false);
+  (function go(b, n){ if (b === vals.length){ best = Math.max(best, n); return; }
+    go(b + 1, n);
+    items.forEach((_, k) => { if (ok[b][k] && !used[k]){ used[k] = true; go(b + 1, n + 1); used[k] = false; } }); })(0, 0);
+  return { best, filled: vals.filter(v => v.trim()).length };
+}
+function showEntry(){
+  if (!CONFIG.ENTRY_EVIDENCE){ show('scrStart'); return; }
+  [0,1,2,3].forEach(i => { $('#ev' + i).value = ''; });
+  $('#evidFeedback').textContent = ''; $('#evidFeedback').className = 'feedback';
+  $('#roundLabel').textContent = 'Locked';
+  show('scrEntry');
+}
+function unlockEntry(){ $('#roundLabel').textContent = ''; show('scrStart'); }
+function tryEvidence(){
+  const fb = $('#evidFeedback'), m = evidenceMatches(), n = CONFIG.ENTRY_EVIDENCE.length;
+  if (m.filled < n){ fb.textContent = 'Show them all four pieces of evidence.'; fb.className = 'feedback bad'; return; }
+  if (m.best === n){
+    fb.textContent = 'They go pale. “Fine. I’ll tell you where I was.”'; fb.className = 'feedback good';
+    setTimeout(unlockEntry, 1400);
+  } else {
+    fb.textContent = `“I never touched that.” (${m.best} of ${n} match the photographs)`; fb.className = 'feedback bad'; shake($('#evidBtn'));
+  }
+}
+$('#evidBtn').addEventListener('click', tryEvidence);
+$('#evidForm').addEventListener('submit', e => { e.preventDefault(); tryEvidence(); });
+showEntry();
+
+/* ------------------------------------------------------ wiring, keys */
+$('#startBtn').addEventListener('click', () => {
+  audioCtx();
+  S.team = $('#team').value.trim() || 'unnamed team';
+  S.runId = Date.now().toString(36);
+  S.t0 = now(); S.tEnd = null; S.results = []; S.digits = CONFIG.BADGE_CODE.split('').map(() => false); S.done = false;
+  showBrief(0);
+});
+$('#beginRoundBtn').addEventListener('click', () => prepareRound(S.round));
+$('#playBtn').addEventListener('click', e => { e.currentTarget.blur(); R.playing ? pause() : play(); });
+$('#replayBtn').addEventListener('click', e => { e.currentTarget.blur(); replay(); });
+$('#spikeBtn').addEventListener('pointerdown', e => { e.preventDefault(); logSpike(); });
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeFac();
+  if (e.ctrlKey && e.shiftKey){
+    const k = e.key.toLowerCase();
+    if (k === 'f'){ e.preventDefault(); $('#facOverlay').classList.contains('on') ? closeFac() : openFac(); }
+    if (k === 'a'){ e.preventDefault();
+      if ($('#scrEntry').classList.contains('on')) toast('Evidence: ' + CONFIG.ENTRY_EVIDENCE.map(a => a[0]).join(', '));
+      else toast('Badge number: ' + CONFIG.BADGE_CODE); }
+    return;
+  }
+  if ($('#scrRound').classList.contains('on') && (e.code === 'Space' || e.key === ' ')){
+    e.preventDefault(); if (!e.repeat) logSpike(); return;
+  }
+  if ($('#scrLock').classList.contains('on')){
+    if (/^\d$/.test(e.key)) keyIn(e.key);
+    else if (e.key === 'Backspace') keyIn('⌫');
+    else if (e.key === 'Enter') keyIn('✓');
+  }
+}, true);
+document.addEventListener('keyup', e => { if ($('#scrRound').classList.contains('on') && (e.code === 'Space' || e.key === ' ')) e.preventDefault(); }, true);
+
+function resetAll(){
+  if (R && R.started && !R.finished){
+    saveRow({ team:S.team, run_id:S.runId, round:R.i+1, polygraph_mode:R.mode, outcome:'abandoned (reset)', round_length_s: elapsed().toFixed(1), timestamp:new Date().toISOString() });
+  }
+  if (R && R.stmt) R.stmt.stop();
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  R = null; S.t0 = null; S.tEnd = null; S.results = []; S.round = -1; S.done = false;
+  $('#team').value = ''; $('#roundLabel').textContent = ''; $('#timer').textContent = '00:00'; $('#timer').classList.remove('low');
+  showEntry();
+}
+$('#resetBtn').addEventListener('click', e => confirmClick(e.currentTarget, 'Click again to reset', resetAll));
+
+setInterval(() => {
+  if (S.t0 == null) return;
+  const el = ((S.tEnd ?? now()) - S.t0)/1000, tm = $('#timer');
+  if (CONFIG.TIME_LIMIT_S){ const left = CONFIG.TIME_LIMIT_S - el; tm.textContent = (left < 0 ? '-' : '') + fmt(Math.abs(left)); tm.classList.toggle('low', left < 60); }
+  else tm.textContent = fmt(el);
+}, 200);
+
+/* ------------------------------------------------------ facilitator */
+function renderFac(){
+  const rows = loadRows(), m1 = round1Mode();
+  const answers = CONFIG.ROUNDS.map((r, i) => `<tr><td>Round ${i+1}</td><td>${r.questions.map(q => esc(q.accept[0])).join(' · ')}</td><td>${r.spikes.length} spikes</td><td>${esc(modeFor(i))}</td><td>${esc(makeStatement(i, ()=>{}).kind)}</td></tr>`).join('');
+  const cols = [...new Set(rows.flatMap(r => Object.keys(r)))];
+  const table = rows.length ? `<div class="tablewrap"><table><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>${rows.slice().reverse().map(r=>`<tr>${cols.map(c=>`<td>${esc(r[c]??'')}</td>`).join('')}</tr>`).join('')}</table></div>` : '<p>No results yet.</p>';
+  const inRound = R && $('#scrRound').classList.contains('on') && !R.finished;
+  $('#fac').innerHTML = `
+    <h2>Facilitator panel</h2>
+    ${CONFIG.ENTRY_EVIDENCE ? `<p>Entry evidence (from the photographs) <span class="ans">${CONFIG.ENTRY_EVIDENCE.map(a => esc(a[0])).join(', ')}</span>
+      ${$('#scrEntry').classList.contains('on') ? '<button data-act="unlock">Skip the evidence</button>' : ''}</p>` : ''}
+    <p>Badge number <span class="ans">${esc(CONFIG.BADGE_CODE)}</span></p>
+    <table><tr><th></th><th>Statement answers</th><th>Polygraph</th><th>Mode</th><th>Statement source</th></tr>${answers}</table>
+    <h3>Polygraph order (flip between teams to counterbalance)</h3>
+    <div class="row">
+      <label><input type="radio" name="ord" value="audio" ${m1==='audio'?'checked':''}> Round 1 tones, round 2 trace</label>
+      <label><input type="radio" name="ord" value="visual" ${m1==='visual'?'checked':''}> Round 1 trace, round 2 tones</label>
+    </div>
+    <p style="color:var(--dim)">Applies to rounds that have not started yet.</p>
+    <h3>Controls</h3>
+    <div class="row">
+      <button data-act="beep">Test tone</button>
+      <button data-act="end" ${inRound ? '' : 'disabled'}>End this round now</button>
+      ${CONFIG.ROUNDS.map((_, i) => `<button data-act="rerun" data-i="${i}" ${S.t0 == null ? 'disabled' : ''}>Re-run round ${i+1}</button>`).join('')}
+      <button data-act="lock" ${S.t0 == null ? 'disabled' : ''}>Go to badge lock</button>
+    </div>
+    <h3>Results (${rows.length} rows, kept on this device)</h3>
+    ${table}
+    <div class="row" style="margin-top:.6em">
+      <button class="primary" data-act="csv">Download CSV</button>
+      <button data-act="copycsv">Copy CSV</button>
+      <button data-act="clear">${Date.now() - clearArmedAt < 4000 ? 'Click again to delete ALL results' : 'Clear all results…'}</button>
+      <button data-act="close">Close</button>
+    </div>
+    <textarea id="csvBox" readonly hidden style="width:100%;height:8em;margin-top:.6em;font:13px monospace"></textarea>
+    <p style="color:var(--dim);margin-top:1em">Ctrl+Shift+F this panel · Ctrl+Shift+A flash the badge number ·
+      on a tablet, press and hold the case title for 1.5 s.</p>`;
+}
+function openFac(){ renderFac(); $('#facOverlay').classList.add('on'); }
+function closeFac(){ $('#facOverlay').classList.remove('on'); }
+$('#fac').addEventListener('click', e => {
+  const a = e.target.closest('[data-act]'); if (!a) return;
+  const act = a.dataset.act;
+  if (act === 'beep') beep();
+  if (act === 'end' && R && !R.finished){ closeFac(); finishRound(); return; }
+  if (act === 'rerun'){ const i = +a.dataset.i; S.results[i] = undefined; closeFac(); showBrief(i); return; }
+  if (act === 'lock'){ closeFac(); if (R && !R.finished && R.stmt) R.stmt.stop(); showLock(); return; }
+  if (act === 'copycsv'){ copyCSV(loadRows()); return; }
+  if (act === 'csv') downloadCSV(loadRows(), 'puzzleA_divided_attention_results.csv');
+  if (act === 'clear'){ if (Date.now() - clearArmedAt < 4000){ lsDel(STORE); clearArmedAt = 0; toast('All results deleted'); } else clearArmedAt = Date.now(); }
+  if (act === 'unlock'){ closeFac(); unlockEntry(); return; }
+  if (act === 'close'){ closeFac(); return; }
+  renderFac();
+});
+$('#fac').addEventListener('change', e => { if (e.target.name === 'ord'){ try { lsSet(ORDER_KEY, e.target.value); } catch(err){} renderFac(); } });
+$('#facOverlay').addEventListener('click', e => { if (e.target.id === 'facOverlay') closeFac(); });
+(() => {
+  let h = null; const t = $('#title');
+  t.addEventListener('pointerdown', () => { h = setTimeout(openFac, 1500); });
+  ['pointerup','pointerleave','pointercancel'].forEach(ev => t.addEventListener(ev, () => clearTimeout(h)));
+  t.addEventListener('contextmenu', e => e.preventDefault());
+})();
+
+/* ------------------------------------------------------------- boot */
+(async () => {
+  const b = $('#startBtn'); b.disabled = true; const label = b.textContent; b.textContent = 'Loading…';
+  const files = await Promise.all(CONFIG.ROUNDS.map(r => probeAudio(r.audioFile)));
+  files.forEach((f, i) => SOURCES[i] = f);
+  b.disabled = false; b.textContent = label;
+  drawIdleTrace();
+})();
+</script>
+</body>
+</html>
